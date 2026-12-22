@@ -141,3 +141,23 @@ test('person summary: no progress after one workout, positive after a heavier on
   expect(s.lastWorkoutAt).toBe(20);
   expect(s.progressPct).toBeCloseTo(((64_000 - 60_000) / 60_000) * 100); // bar added
 });
+
+test('workout summary: record, improvement, empty sets; the first workout has no records', async () => {
+  const { db, P } = await seeded();
+  const run = async (t: number, loads: [number, number | null][]) => {
+    const w = await repo.startWorkout(db, 1, [P], t);
+    const [deadlift, squat] = w.state.items;
+    await repo.logSet(db, { workoutItemId: deadlift.id, personId: P, kind: 'working', setIndex: 1, loadG: loads[0][0], reps: loads[0][1], seconds: null, difficulty: null }, t + 1);
+    await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 1, loadG: loads[1][0], reps: loads[1][1], seconds: null, difficulty: null }, t + 2);
+    await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 2, loadG: 40_000, reps: null, seconds: null, difficulty: null }, t + 3);
+    await repo.finishWorkout(db, w.workoutId, { [P]: true }, t + 600_000);
+    return (await repo.workoutSummary(db, w.workoutId))[0];
+  };
+  const first = await run(10, [[60_000, 5], [40_000, 6]]);
+  expect(first).toMatchObject({ records: [], improved: [], hadHistory: false, emptySets: 1, durationMs: 600_000 });
+  await run(1_000_000, [[50_000, 5], [40_000, 5]]); // worse on both
+  const third = await run(2_000_000, [[62_500, 5], [40_000, 5]]); // deadlift record; squat equals the second, below the first
+  expect(third.records).toEqual(['Martwy ciąg klasyczny']);
+  expect(third.improved).toEqual([]);
+  expect(third.hadHistory).toBe(true);
+});

@@ -3,7 +3,7 @@ import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { randomUUID } from 'expo-crypto';
 
 import type { Day, Difficulty, SetKind, WorkoutItem } from '../domain/types';
-import { type StatSet, exerciseScores, overallProgressPct } from '../domain/stats';
+import { type StatSet, exerciseScores, lowerIsBetter, overallProgressPct, recordWorkouts } from '../domain/stats';
 import { countDays, weekForDay } from '../domain/weeks';
 import { type WorkoutState, createWorkout } from '../domain/workout';
 import * as schema from './schema';
@@ -225,8 +225,10 @@ export async function lastSetOf(db: DB, workoutId: string) {
   return sets.at(-1) ?? null;
 }
 
-/** Strength change since the first workout with data, and when this person last trained. */
-export async function personSummary(db: DB, personId: string) {
+type Exercise = typeof schema.exercises.$inferSelect;
+
+/** A person's sets from finished workouts, grouped by exercise, with body weights for the stats. */
+async function personHistory(db: DB, personId: string) {
   const rows = await db
     .select({ set: schema.setLogs, exercise: schema.exercises, workoutId: schema.workouts.id, startedAt: schema.workouts.startedAt })
     .from(schema.setLogs)
@@ -245,14 +247,54 @@ export async function personSummary(db: DB, personId: string) {
     await db.select().from(schema.bodyWeights).where(and(eq(schema.bodyWeights.personId, personId), isNull(schema.bodyWeights.deletedAt)))
   ).map((w) => ({ date: w.measuredAt, grams: w.grams }));
 
-  const byExercise = new Map<string, { exercise: typeof schema.exercises.$inferSelect; sets: StatSet[] }>();
+  const byExercise = new Map<string, { exercise: Exercise; sets: StatSet[] }>();
   for (const r of rows) {
     const entry = byExercise.get(r.exercise.id) ?? { exercise: r.exercise, sets: [] };
     entry.sets.push({ workoutId: r.workoutId, date: r.startedAt, kind: r.set.kind, loadG: r.set.loadG, reps: r.set.reps, seconds: r.set.seconds });
     byExercise.set(r.exercise.id, entry);
   }
+  const perExercise = [...byExercise.values()].map(({ exercise, sets }) => ({ exercise, ...exerciseScores(exercise, sets, weights) }));
+  return { rows, perExercise };
+}
+
+/** Strength change since the first workout with data, and when this person last trained. */
+export async function personSummary(db: DB, personId: string) {
+  const { rows, perExercise } = await personHistory(db, personId);
   return {
-    progressPct: overallProgressPct([...byExercise.values()].map(({ exercise, sets }) => exerciseScores(exercise, sets, weights))),
+    progressPct: overallProgressPct(perExercise),
     lastWorkoutAt: rows.reduce<number | null>((m, r) => (m === null || r.startedAt > m ? r.startedAt : m), null),
   };
+}
+
+/** End-of-workout summary per person: time, records, what beat last time, sets left empty. Call after finishing. */
+export async function workoutSummary(db: DB, workoutId: string) {
+  const [workout] = await db.select().from(schema.workouts).where(eq(schema.workouts.id, workoutId));
+  const participants = await db.select().from(schema.workoutParticipants).where(eq(schema.workoutParticipants.workoutId, workoutId));
+  const sets = await setsForWorkout(db, workoutId);
+  const out = [];
+  for (const p of participants) {
+    const { perExercise } = await personHistory(db, p.personId);
+    const records: string[] = [];
+    const improved: string[] = [];
+    let hadHistory = false;
+    for (const e of perExercise) {
+      const idx = e.scores.findIndex((sc) => sc.workoutId === workoutId);
+      if (idx < 1) continue; // not trained today, or the first time ever
+      hadHistory = true;
+      if (recordWorkouts(e.metric, e.scores.slice(0, idx + 1)).includes(workoutId)) records.push(e.exercise.name);
+      else if (lowerIsBetter(e.metric) ? e.scores[idx].value < e.scores[idx - 1].value : e.scores[idx].value > e.scores[idx - 1].value) {
+        improved.push(e.exercise.name);
+      }
+    }
+    out.push({
+      personId: p.personId,
+      counted: p.counted,
+      durationMs: (p.finishedAt ?? workout.finishedAt ?? workout.startedAt) - workout.startedAt,
+      records,
+      improved,
+      hadHistory,
+      emptySets: sets.filter((x) => x.personId === p.personId && x.kind === 'working' && x.reps === null && x.seconds === null).length,
+    });
+  }
+  return out;
 }

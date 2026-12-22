@@ -5,6 +5,7 @@ import {
   useFonts,
 } from '@expo-google-fonts/barlow-condensed';
 import { useMigrations } from 'drizzle-orm/expo-sqlite/migrator';
+import * as Notifications from 'expo-notifications';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -18,6 +19,11 @@ import { color, space } from '@/ui/theme';
 import { Txt } from '@/ui/txt';
 
 SplashScreen.preventAutoHideAsync();
+
+// With the app open, rest signals are haptics and a flash; the notification is only for a locked phone.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({ shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false }),
+});
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -58,6 +64,7 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="wheel" options={{ animation: 'fade' }} />
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="summary" options={{ gestureEnabled: false }} />
       </Stack>
     </>
   );

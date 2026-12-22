@@ -7,6 +7,8 @@ import {
   currentItem,
   needsExtraAnswer,
   nextUp,
+  pendingSignals,
+  personComplete,
   reduce,
   setInfo,
 } from './workout';
@@ -240,4 +242,29 @@ test('warm-up checklist is shared and capped at two', () => {
   expect(Object.keys(s.warmup)).toEqual(['1-1a', '1-1b', '1-1c', '1-1d']);
   s = reduce(s, { type: 'setWarmup', itemId: '1-1a', checks: 5 });
   expect(s.warmup['1-1a']).toBe(2);
+});
+
+describe('phase 3 helpers', () => {
+  test('personComplete: minimum sets, skipped exercises do not block', () => {
+    let s = reduce(createWorkout(planItems(1), [P, B]), { type: 'startMain' });
+    expect(personComplete(s, P)).toBe(false);
+    const { s: end } = playAll(s);
+    expect(personComplete(end, P)).toBe(true);
+    for (const i of s.items) s = reduce(s, { type: 'skipItem', itemId: i.id });
+    expect(personComplete(s, B)).toBe(true);
+  });
+
+  test('pendingSignals: next person only, nothing during a set, past thresholds dropped', () => {
+    let s = reduce(reduce(createWorkout(planItems(1), [P, B]), { type: 'startMain' }), { type: 'start' });
+    expect(pendingSignals(s, 0)).toEqual([]); // P is mid-set
+    s = reduce(s, { type: 'done', now: 0 }); // P rests 120–180 s, B is next and has no rest
+    expect(pendingSignals(s, 0)).toEqual([]);
+    s = reduce(reduce(s, { type: 'start' }), { type: 'done', now: 10_000 }); // P is next
+    expect(pendingSignals(s, 10_000)).toEqual([
+      { person: P, at: 120_000, kind: 'canStart' },
+      { person: P, at: 180_000, kind: 'go' },
+    ]);
+    expect(pendingSignals(s, 150_000)).toEqual([{ person: P, at: 180_000, kind: 'go' }]);
+    expect(pendingSignals(reduce(s, { type: 'start' }), 10_000)).toEqual([]);
+  });
 });

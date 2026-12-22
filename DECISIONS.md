@@ -40,3 +40,16 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Ikona i ekran startowy z szablonu Expo zostają**: użytkownik uznał podstawowe za wystarczające (2026-12-22).
 - **Animacje ćwiczeń kręcą się bez przerwy**, decyzja użytkownika (2026-12-22). Przy „Ogranicz ruch” stoją, z przyciskiem odtwarzania.
 - **Bramki fazy 2:** antislop (`anti-slop/audit-001-2026-12-22.md`) i krytyka impeccable (`.impeccable/critique/phase-2-2026-12-22.md`, 29/40) przeprowadzone na kodzie. Zrzutów z symulatora nie da się zrobić na Windowsie, więc wygląd ocenia użytkownik w Expo Go (`npm run go`).
+
+## Faza 3
+
+- **Sygnały:** pierwszy próg to średnie stuknięcie (`impactAsync Medium`), drugi to mocniejsze ostrzeżenie (`notificationAsync Warning`). Do tego jedno mignięcie w kolorze osoby. Bez dźwięku. Sygnał dostaje tylko osoba, która ćwiczy następna, i tylko gdy nikt nie robi serii.
+- **Powiadomienia przy zablokowanym ekranie** są planowane od nowa po każdej zmianie stanu (`pendingSignals`), więc start serii, pominięcie i zakończenie same je anulują. Przy otwartej apce powiadomienia nie wyświetlają się, bo sygnałem jest wibracja.
+- **Dźwięk powiadomienia: domyślny systemowy.** Test cichego pliku `.wav` z rozdziału 6.4 wymaga development buildu, bo Expo Go nie obsługuje własnych dźwięków. Czy powiadomienie wibruje przy wyciszonym telefonie, nie zostało sprawdzone na sprzęcie. Do zrobienia w fazie 7.
+- **Zgoda na powiadomienia:** pytanie przy pierwszym wejściu w trening, z jednym zdaniem wyjaśnienia. Odmowa niczego nie blokuje.
+- **„Zaliczyć ten trening?” pada osobno dla każdej osoby**, która nie zrobiła minimum serii w każdym niepominiętym ćwiczeniu. Kto zrobił wszystko, zalicza automatycznie. „Anuluj” wraca do treningu.
+- **Seria i stan zapisują się w jednej transakcji** (`withTransactionAsync`), tak samo cofnięcie. Ubicie apki nie zdubluje ani nie zgubi serii.
+- **Zmiana kolejności w trakcie treningu działa przyciskami w górę i w dół.** Przeciąganie jest w planie zakładki Ćwiczenia (faza 4).
+- **Timer 60 s na rozgrzewce żyje tylko na ekranie**, poza zapisanym stanem: po ubiciu apki się nie odtwarza.
+- **Typowane trasy Expo Router wyłączone.** Generowany plik `.expo/types` zmieniał się zależnie od tego, kto ostatnio uruchomił serwer, przez co typecheck raz przechodził, a raz nie. Powrót z treningu na „Dziś” przez `router.dismissAll()`.
+- **Scenariusze Maestro z rozdziału 3 nie powstały.** Nie da się ich uruchomić na tej maszynie (brak symulatora iOS). Całe przejście treningu sprawdzają testy logiki i bazy.

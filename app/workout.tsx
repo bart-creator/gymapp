@@ -4,62 +4,94 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { db } from '@/db/client';
+import { db, inTransaction } from '@/db/client';
 import * as repo from '@/db/repo';
-import { type WorkoutEvent, type WorkoutState, needsExtraAnswer, nextUp, reduce, setInfo } from '@/domain/workout';
-import { color, space } from '@/ui/theme';
+import { type WorkoutEvent, type WorkoutState, currentItem, needsExtraAnswer, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
+import { color, personColor, space } from '@/ui/theme';
 import { Txt } from '@/ui/txt';
 import { useNow } from '@/ui/use-now';
+import { ReorderSheet } from '@/ui/workout/reorder-sheet';
 import { type LoggedSet, RestView } from '@/ui/workout/rest-view';
 import { SetView } from '@/ui/workout/set-view';
+import { RestSignals, askForNotificationsOnce, syncRestNotifications } from '@/ui/workout/signals';
 import { WarmupView } from '@/ui/workout/warmup-view';
 
 type Person = Awaited<ReturnType<typeof repo.getPeople>>[number];
+type Loaded = { id: string; view: Record<string, repo.ItemView>; people: Person[] };
+
 /** Przemek → Przemka, Bartek → Bartka. */
 const genitive = (name: string) => name.replace(/ek$/, 'ka');
+/** Przemek → Przemkowi, Bartek → Bartkowi. */
+const dative = (name: string) => name.replace(/ek$/, 'kowi');
 
-type Loaded = { id: string; state: WorkoutState; view: Record<string, repo.ItemView>; people: Person[] };
+function ask(title: string, message: string): Promise<boolean | null> {
+  return new Promise((resolve) =>
+    Alert.alert(title, message, [
+      { text: 'Anuluj', style: 'cancel', onPress: () => resolve(null) },
+      { text: 'Nie zaliczaj', onPress: () => resolve(false) },
+      { text: 'Zalicz', onPress: () => resolve(true) },
+    ]),
+  );
+}
 
 export default function Workout() {
   useKeepAwake();
   const now = useNow();
   const [w, setW] = useState<Loaded | null>(null);
+  const [s, setS] = useState<WorkoutState | null>(null);
+  /** Always the latest state, so two quick events never build on a stale one. */
+  const latest = useRef<WorkoutState | null>(null);
   // Tagged with the set it belongs to, so a slow load never pre-fills someone else's set.
   const [prefill, setPrefill] = useState<{ key: string; loadG: number | null; reps: number | null } | null>(null);
   const [lastSet, setLastSet] = useState<LoggedSet | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
-  const finishing = useRef(false);
-  const logging = useRef(false); // a double tap on "Zrobione" must log one set
+  const [reordering, setReordering] = useState(false);
+  const busy = useRef(false); // one "Zrobione" or finish at a time, whatever the taps
 
   useEffect(() => {
     (async () => {
       const active = await repo.activeWorkout(db);
-      if (!active) return router.replace('/(tabs)/index');
+      if (!active) return router.dismissAll();
       const people = (await repo.getPeople(db)).filter((p) => active.state.people.includes(p.id));
-      setW({ id: active.id, state: active.state, view: await repo.workoutView(db, active.id), people });
+      setW({ id: active.id, view: await repo.workoutView(db, active.id), people });
+      latest.current = active.state;
+      setS(active.state);
       setLastSet(await repo.lastSetOf(db, active.id));
+      await askForNotificationsOnce();
     })().catch(setLoadError);
   }, []);
 
+  const who = useCallback(
+    (id: string) => {
+      const p = w!.people.find((x) => x.id === id)!;
+      return { name: p.name, color: personColor(p.slug) };
+    },
+    [w],
+  );
+
+  // Locked-phone signals follow the state: rescheduled after every change.
+  useEffect(() => {
+    if (w && s && s.phase.kind !== 'finished') syncRestNotifications(s, who);
+  }, [w, s, who]);
+
   const apply = useCallback(
     async (e: WorkoutEvent) => {
-      if (!w) return;
-      const state = reduce(w.state, e);
-      setW({ ...w, state });
+      if (!w || !latest.current) return;
+      const state = reduce(latest.current, e);
+      latest.current = state;
+      setS(state);
       await repo.saveState(db, w.id, state);
     },
     [w],
   );
 
-  const s = w?.state;
   const phase = s?.phase;
-
   const setKey = phase?.kind === 'set' ? `${phase.itemId}/${phase.person}/${s!.sets[phase.itemId][phase.person].done}` : null;
 
   // Pre-fill the coming set's weight and reps as soon as it starts.
   useEffect(() => {
-    if (!w || phase?.kind !== 'set' || !setKey) return;
-    const info = setInfo(w.state, phase.itemId, phase.person);
+    if (!w || !s || phase?.kind !== 'set' || !setKey) return;
+    const info = setInfo(s, phase.itemId, phase.person);
     repo
       .prefillSet(db, { workoutId: w.id, exerciseId: w.view[phase.itemId].item.exerciseId, personId: phase.person, ...info })
       .then((v) => setPrefill({ key: setKey, ...v }));
@@ -84,24 +116,32 @@ export default function Workout() {
   const current = prefill && prefill.key === setKey ? prefill : null;
   const person = (id: string) => w.people.find((p) => p.id === id)!;
 
+  /** "Zrobione": the set and the new state are written together, so a killed app never repeats or loses a set. */
   const done = async () => {
-    if (phase.kind !== 'set' || logging.current) return;
-    logging.current = true;
+    const st = latest.current!;
+    if (st.phase.kind !== 'set' || busy.current) return;
+    busy.current = true;
     try {
-      await logDone(phase.itemId, phase.person);
+      const { itemId, person: personId } = st.phase;
+      const info = setInfo(st, itemId, personId);
+      const ex = w.view[itemId].exercise;
+      const values = {
+        loadG: ex.loadType === 'band' ? null : (current?.loadG ?? null),
+        reps: ex.measure === 'reps' ? (current?.reps ?? null) : null,
+        seconds: null,
+      };
+      const next = reduce(st, { type: 'done', now: Date.now() });
+      let id = '';
+      await inTransaction(async () => {
+        id = await repo.logSet(db, { workoutItemId: itemId, personId, ...info, ...values, difficulty: null });
+        await repo.saveState(db, w.id, next);
+      });
+      latest.current = next;
+      setS(next);
+      setLastSet({ id, personId, ...info, ...values, difficulty: null });
     } finally {
-      logging.current = false;
+      busy.current = false;
     }
-  };
-
-  const logDone = async (itemId: string, personId: string) => {
-    const info = setInfo(s, itemId, personId);
-    const ex = w.view[itemId].exercise;
-    const values = { loadG: ex.loadType === 'band' ? null : (current?.loadG ?? null), reps: ex.measure === 'reps' ? (current?.reps ?? null) : null, seconds: null };
-    // shortcut: set log and state are two writes; a crash between them can repeat one set on resume. Wrap in a transaction in phase 3.
-    const id = await repo.logSet(db, { workoutItemId: itemId, personId, ...info, ...values, difficulty: null });
-    setLastSet({ id, personId, ...info, ...values, difficulty: null });
-    await apply({ type: 'done', now: Date.now() });
   };
 
   const editSet = async (patch: Partial<LoggedSet>) => {
@@ -111,38 +151,56 @@ export default function Workout() {
   };
 
   async function finish() {
-    if (!w || !s || finishing.current) return;
-    const complete = nextUp(s) === null;
-    const end = async (counted: boolean) => {
-      finishing.current = true;
-      await repo.finishWorkout(db, w.id, Object.fromEntries(s.people.map((p) => [p, counted])));
-      router.replace('/(tabs)/index');
-    };
-    if (complete) return end(true);
-    Alert.alert('Zaliczyć ten trening?', 'Zostały niezrobione serie. Zaliczony trening przesuwa tydzień w karnecie.', [
-      { text: 'Anuluj', style: 'cancel' },
-      { text: 'Nie zaliczaj', onPress: () => end(false) },
-      { text: 'Zalicz', onPress: () => end(true) },
-    ]);
+    const st = latest.current;
+    if (!w || !st || busy.current) return;
+    busy.current = true;
+    try {
+      // Whoever did every exercise counts automatically; for the rest, ask (chapter 7).
+      const counted: Record<string, boolean> = {};
+      for (const p of st.people) {
+        if (personComplete(st, p)) {
+          counted[p] = true;
+          continue;
+        }
+        const answer = await ask(
+          `Zaliczyć ten trening ${dative(person(p).name)}?`,
+          'Zostały niezrobione serie. Zaliczony trening dostaje pieczątkę w karnecie i przesuwa tydzień.',
+        );
+        if (answer === null) return;
+        counted[p] = answer;
+      }
+      await repo.finishWorkout(db, w.id, counted);
+      await syncRestNotifications(null, who);
+      router.replace({ pathname: '/summary', params: { id: w.id } });
+    } finally {
+      busy.current = false;
+    }
   }
 
+  const undo = async () => {
+    const last = await repo.lastSetOf(db, w.id);
+    const prev = latest.current!.undo;
+    if (!prev) return;
+    await inTransaction(async () => {
+      if (last) await repo.deleteSet(db, last.id);
+      await repo.saveState(db, w.id, prev);
+    });
+    latest.current = prev;
+    setS(prev);
+    setLastSet(await repo.lastSetOf(db, w.id));
+  };
+
   const menu = () => {
-    const current = phase.kind === 'set' ? phase.itemId : (nextUp(s)?.item.id ?? null);
+    const st = latest.current!;
+    const inProgress = currentItem(st);
     const actions: [string, () => void][] = [];
-    if (s.undo) {
-      actions.push([
-        'Cofnij ostatnią serię',
-        async () => {
-          const last = await repo.lastSetOf(db, w.id);
-          if (last) await repo.deleteSet(db, last.id);
-          await apply({ type: 'undo' });
-          setLastSet(await repo.lastSetOf(db, w.id));
-        },
-      ]);
+    if (st.undo) actions.push(['Cofnij ostatnią serię', undo]);
+    if (st.phase.kind !== 'warmup') {
+      actions.push(['Zmień kolejność ćwiczeń', () => setReordering(true)]);
+      if (inProgress) actions.push([`Pomiń: ${w.view[inProgress.id].exercise.name}`, () => apply({ type: 'skipItem', itemId: inProgress.id })]);
     }
-    if (current && phase.kind !== 'warmup') actions.push(['Pomiń to ćwiczenie', () => apply({ type: 'skipItem', itemId: current })]);
-    if (s.people.length > 1) actions.push(['Zamień kolejność osób', () => apply({ type: 'swapPeople' })]);
-    for (const id of s.active.length > 1 ? s.active : []) actions.push([`Zakończ dla ${genitive(person(id).name)}`, () => apply({ type: 'endFor', person: id })]);
+    if (st.people.length > 1) actions.push(['Zamień kolejność osób', () => apply({ type: 'swapPeople' })]);
+    for (const id of st.active.length > 1 ? st.active : []) actions.push([`Zakończ dla ${genitive(person(id).name)}`, () => apply({ type: 'endFor', person: id })]);
     actions.push(['Zakończ trening', finish]);
     ActionSheetIOS.showActionSheetWithOptions(
       { options: [...actions.map((a) => a[0]), 'Anuluj'], cancelButtonIndex: actions.length, destructiveButtonIndex: actions.length - 1 },
@@ -158,6 +216,7 @@ export default function Workout() {
       <WarmupView
         items={Object.keys(s.warmup).map((id) => w.view[id])}
         checks={s.warmup}
+        now={now}
         onCheck={(itemId, checks) => apply({ type: 'setWarmup', itemId, checks })}
         onNext={() => apply({ type: 'startMain' })}
         onMenu={menu}
@@ -201,6 +260,20 @@ export default function Workout() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }} edges={['top', 'bottom']}>
       {body}
+      <RestSignals s={s} now={now} who={who} />
+      {reordering ? (
+        <ReorderSheet
+          rows={s.items
+            .filter((i) => !s.skipped.includes(i.id))
+            .map((i) => ({ id: i.id, name: w.view[i.id].exercise.name, done: !s.active.some((p) => s.sets[i.id][p].done < i.warmupSets + i.minSets) }))}
+          onClose={() => setReordering(false)}
+          onSave={(ids) => {
+            setReordering(false);
+            // Skipped exercises keep their place at the end; the reducer needs every item listed.
+            apply({ type: 'reorder', itemIds: [...ids, ...s.skipped] });
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
