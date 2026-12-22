@@ -2,8 +2,6 @@
 -- Column names and meanings mirror the phone's SQLite schema (src/db/schema.ts). Times are epoch ms.
 -- The phone's in-progress workout state (state_json) never leaves the phone.
 
-create extension if not exists pgcrypto;
-
 -- ---------- Households and membership ----------
 
 create table public.households (

@@ -6,6 +6,8 @@ import type { PGlite } from '@electric-sql/pglite';
 /** Just enough of Supabase (roles, auth.uid(), storage) to run our real migration in tests. */
 const SUPABASE_STUBS = `
 create role anon; create role authenticated;
+create schema extensions;
+create extension pgcrypto schema extensions;
 create schema auth;
 create table auth.users (id uuid primary key);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.sub', true), '')::uuid $$;
