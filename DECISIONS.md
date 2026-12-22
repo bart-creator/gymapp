@@ -104,3 +104,31 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Prebuild iOS nie działa na Windowsie.** Projekt Xcode i rozszerzenie widgetu powstaną dopiero na serwerze EAS. Live Activity nie została więc jeszcze zbudowana ani sprawdzona na telefonie.
 - **`eas.json`:** profil `preview` (dystrybucja wewnętrzna, ad hoc, numer buildu podbijany zdalnie) i `development` (dev client). Adres i klucz publishable Supabase są wpisane w `eas.json`, bo `.env.local` nie jedzie na serwer EAS, a ten klucz jest z założenia publiczny. Klucz `service_role` nigdzie nie trafia.
 - **Build nie przejdzie bez wszystkich 23 animacji:** `eas-build-pre-install` uruchamia `npm run assets:check` (rozdział 12).
+
+## Audyt logiki (2026-12-22)
+
+- **Transakcje idą przez jedną kolejkę** (`src/db/queue.ts`). Apka ma jedno połączenie z SQLite, a `withTransactionAsync` nie jest wyłączna, więc synchronizacja w tle mogła zablokować zapis „Zrobione”. Zapisy z ekranu treningu też idą przez kolejkę. Gdy zapis serii się nie uda, apka to mówi.
+- **Nowy cykl jest wspólny.** Gdy obaj skończą 8 tygodni, „Start” zmienia się w „Zacznij cykl N”. Gdy skończył jeden, można zacząć wcześniej po potwierdzeniu. Identyfikator cyklu wynika z poprzedniego (`<uuid>:<numer>`), więc dwa telefony offline utworzą ten sam cykl.
+- **Treningi po 8. tygodniu** (jeden czeka na drugiego) dostają w arkuszu trenera dodatkowe kolumny.
+- **Wczytanie kopii nadaje nowe identyfikatory i odłącza telefon**, chyba że jest sparowany w tym samym gospodarstwie. Serwer nie przyjmuje identyfikatorów należących do obcego gospodarstwa.
+- **Kod parowania można wpisać także na już sparowanym telefonie.** Konto może wtedy należeć do kilku gospodarstw, więc pobieranie filtruje po bieżącym.
+- **Ćwiczenie z niewysłanym filmem czeka w kolejce**, a treningi idą bez niego. Do tego czasu drugi telefon nie pokazuje serii tego ćwiczenia.
+- **Własne filmy zapisywane są jako `local:<plik>`**, bez pełnej ścieżki. Starsze wpisy `file:///…` nadal działają.
+- **Ciężar serii roboczej podpowiadają tylko serie robocze**, a rozgrzewkowej tylko rozgrzewkowe.
+- **„Robisz trzecią?” pyta każdą osobę, która jeszcze nie odpowiedziała**, na każdej przerwie tego ćwiczenia.
+- **Cofnięcie usuwa tylko serię.** Pominięcia, kolejność i zakończenie jednej osoby zostają.
+- **Trening bez ani jednej serii nie zalicza się sam**, apka pyta.
+- **Seria bez kilogramów liczy się jako nieuzupełniona**, poza masą ciała i gumą.
+- **Wynik partnera można wpisać na ekranie serii** (przycisk „Wpisz wynik” przy imieniu partnera).
+- **Zmiana „zaliczony” w historii numeruje od nowa tygodnie** tej osoby dla tego dnia w cyklu.
+- **Migracja `20261222000002`** (ponowna wysyłka filmu) uruchomiona w projekcie Supabase 2026-12-22 przez edytor SQL. Samej ponownej wysyłki filmu z telefonu jeszcze nie sprawdzono.
+
+## Czytelność treningu dla nowej osoby (2026-12-22)
+
+- **Każdy ekran treningu odpowiada po kolei: kto, co teraz, ile, co dotknąć.** Kierunek wyglądu (kolory, kroje, tablica wyników) bez zmian.
+- **Duży przycisk ma podpis, kiedy go dotknąć** („Dotknij po ostatnim powtórzeniu”), bo samo „Zrobione” nie mówi, czy chodzi o serię, czy o ćwiczenie.
+- **Na przerwie widać następną serię z ciężarem**, żeby zdążyć założyć talerze. Podpowiedź czyta się jeszcze raz przy „Zaczynam”, gdyby wynik poprawiono w trakcie przerwy.
+- **Zegar drugiej osoby stoi przy jej wyniku**, mniejszy i szary. Na ekranie jest jeden duży zegar: tej osoby, która zaczyna.
+- **Zamiast „?” przy nieznanym ciężarze jest „Dobierz ciężar”.** Sposób liczenia ciężaru („talerze łącznie, bez gryfu”) stoi pod samą liczbą.
+- **Menu „⋯” ma słowo „Opcje”**, a obok widać „Ćwiczenie 2 z 7”. Pominięte ćwiczenia się nie liczą.
+- **Zrobione ćwiczenie rozgrzewki zwija rysunek**, więc następne samo wchodzi na ekran.

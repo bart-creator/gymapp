@@ -12,13 +12,14 @@ import { seedOf } from '@/domain/fun';
 import { syncRestActivity } from '@/live';
 import { syncSafely } from '@/sync/run';
 import { restLine } from '@/domain/rest-lines';
-import { type WorkoutEvent, type WorkoutState, currentItem, needsExtraAnswer, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
+import { type WorkoutEvent, type WorkoutState, currentItem, extraQuestions, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
 import { Confetti } from '@/ui/confetti';
 import { color, personColor, space } from '@/ui/theme';
 import { Txt } from '@/ui/txt';
 import { useNow } from '@/ui/use-now';
 import { ReorderSheet } from '@/ui/workout/reorder-sheet';
-import { type LoggedSet, RestView } from '@/ui/workout/rest-view';
+import { RestView } from '@/ui/workout/rest-view';
+import { type LoggedSet, SetResult } from '@/ui/workout/set-result';
 import { SetView } from '@/ui/workout/set-view';
 import { RestSignals, askForNotificationsOnce, syncRestNotifications } from '@/ui/workout/signals';
 import { WarmupView } from '@/ui/workout/warmup-view';
@@ -102,27 +103,33 @@ export default function Workout() {
 
   const apply = useCallback(
     async (e: WorkoutEvent) => {
-      if (!w || !latest.current) return;
+      if (!w || !latest.current || busy.current) return;
       const state = reduce(latest.current, e);
       latest.current = state;
       setS(state);
-      await repo.saveState(db, w.id, state);
+      // Queued like every other write here, so a background sync that fails cannot take it back.
+      await inTransaction(() => repo.saveState(db, w.id, state));
     },
     [w],
   );
 
   const phase = s?.phase;
-  const setKey = phase?.kind === 'set' ? `${phase.itemId}/${phase.person}/${s!.sets[phase.itemId][phase.person].done}` : null;
 
-  // Pre-fill the coming set's weight and reps as soon as it starts.
+  // The set in progress, or during a rest the one coming next: its weight is shown so the bar can be loaded.
+  const upNext = s && phase?.kind === 'between' ? nextUp(s) : null;
+  const target = phase?.kind === 'set' ? { itemId: phase.itemId, person: phase.person } : upNext ? { itemId: upNext.item.id, person: upNext.person } : null;
+  const targetKey = s && target ? `${target.itemId}/${target.person}/${s.sets[target.itemId][target.person].done}` : null;
+
+  // Read again when the set starts: the last result may have been corrected during the rest. Queued after that write.
   useEffect(() => {
-    if (!w || !s || phase?.kind !== 'set' || !setKey) return;
-    const info = setInfo(s, phase.itemId, phase.person);
-    repo
-      .prefillSet(db, { workoutId: w.id, exerciseId: w.view[phase.itemId].item.exerciseId, personId: phase.person, ...info })
-      .then((v) => setPrefill({ key: setKey, ...v }));
+    if (!w || !s || !target || !targetKey) return;
+    const q = { workoutId: w.id, exerciseId: w.view[target.itemId].item.exerciseId, personId: target.person, ...setInfo(s, target.itemId, target.person) };
+    inTransaction(async () => {
+      const v = await repo.prefillSet(db, q);
+      setPrefill({ key: targetKey, ...v });
+    }).catch(() => {}); // without it the fields just start empty
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setKey]);
+  }, [targetKey, phase?.kind]);
 
   // A resumed workout can already be finished: wrap it up once, outside render.
   useEffect(() => {
@@ -139,7 +146,7 @@ export default function Workout() {
     );
   }
   if (!w || !s || !phase) return null;
-  const current = prefill && prefill.key === setKey ? prefill : null;
+  const current = prefill && prefill.key === targetKey ? prefill : null;
   const person = (id: string) => w.people.find((p) => p.id === id)!;
 
   /** "Zrobione": the set and the new state are written together, so a killed app never repeats or loses a set. */
@@ -154,7 +161,7 @@ export default function Workout() {
       const values = {
         loadG: ex.loadType === 'band' ? null : (current?.loadG ?? null),
         reps: ex.measure === 'reps' ? (current?.reps ?? null) : null,
-        seconds: null,
+        seconds: ex.measure === 'seconds' ? (current?.seconds ?? null) : null,
       };
       const next = reduce(st, { type: 'done', now: Date.now() });
       let id = '';
@@ -168,6 +175,8 @@ export default function Workout() {
       const logged = { id, workoutItemId: itemId, personId, ...info, ...values, difficulty: null, ghost: current?.ghost ?? null };
       setLastSet(logged);
       checkRecord(logged);
+    } catch {
+      Alert.alert('Seria się nie zapisała', 'Dotknij „Zrobione” jeszcze raz.');
     } finally {
       busy.current = false;
     }
@@ -176,9 +185,10 @@ export default function Workout() {
   const editSet = async (patch: Partial<LoggedSet>) => {
     if (!lastSet) return;
     const next = { ...lastSet, ...patch };
-    setLastSet(next);
+    // A late edit of an older set still saves, but must not bring that set back on screen.
+    setLastSet((cur) => (cur?.id === next.id ? next : cur));
     const { loadG, reps, seconds, difficulty } = next;
-    await repo.updateSet(db, lastSet.id, { loadG, reps, seconds, difficulty });
+    await inTransaction(() => repo.updateSet(db, next.id, { loadG, reps, seconds, difficulty }));
     checkRecord(next);
   };
 
@@ -214,7 +224,7 @@ export default function Workout() {
       }
       await inTransaction(async () => {
         await repo.logWarmupChecks(db, st);
-        await repo.finishWorkout(db, w.id, counted);
+        await repo.finishWorkout(db, w.id, counted, Date.now(), st.endedAt);
       });
       await syncRestNotifications(null, who);
       await syncRestActivity(null);
@@ -226,16 +236,21 @@ export default function Workout() {
   }
 
   const undo = async () => {
-    const last = await repo.lastSetOf(db, w.id);
-    const prev = latest.current!.undo;
-    if (!prev) return;
-    await inTransaction(async () => {
-      if (last) await repo.deleteSet(db, last.id);
-      await repo.saveState(db, w.id, prev);
-    });
-    latest.current = prev;
-    setS(prev);
-    setLastSet(await repo.lastSetOf(db, w.id));
+    if (!latest.current!.undo || busy.current) return;
+    busy.current = true;
+    try {
+      const last = await repo.lastSetOf(db, w.id);
+      const prev = reduce(latest.current!, { type: 'undo' });
+      await inTransaction(async () => {
+        if (last) await repo.deleteSet(db, last.id);
+        await repo.saveState(db, w.id, prev);
+      });
+      latest.current = prev;
+      setS(prev);
+      setLastSet(await repo.lastSetOf(db, w.id));
+    } finally {
+      busy.current = false;
+    }
   };
 
   const menu = () => {
@@ -248,7 +263,7 @@ export default function Workout() {
       if (inProgress) actions.push([`Pomiń: ${w.view[inProgress.id].exercise.name}`, () => apply({ type: 'skipItem', itemId: inProgress.id })]);
     }
     if (st.people.length > 1) actions.push(['Zamień kolejność osób', () => apply({ type: 'swapPeople' })]);
-    for (const id of st.active.length > 1 ? st.active : []) actions.push([`Zakończ dla ${genitive(person(id).name)}`, () => apply({ type: 'endFor', person: id })]);
+    for (const id of st.active.length > 1 ? st.active : []) actions.push([`Zakończ dla ${genitive(person(id).name)}`, () => apply({ type: 'endFor', person: id, now: Date.now() })]);
     actions.push(['Zakończ trening', finish]);
     ActionSheetIOS.showActionSheetWithOptions(
       { options: [...actions.map((a) => a[0]), 'Anuluj'], cancelButtonIndex: actions.length, destructiveButtonIndex: actions.length - 1 },
@@ -257,6 +272,16 @@ export default function Workout() {
   };
 
   if (phase.kind === 'finished') return null;
+
+  const exerciseStatus = (itemId: string | undefined) => {
+    const list = s.items.filter((i) => !s.skipped.includes(i.id) || i.id === itemId);
+    return itemId ? `Ćwiczenie ${list.findIndex((i) => i.id === itemId) + 1} z ${list.length}` : 'Koniec ćwiczeń';
+  };
+  const totalLabel = (itemId: string, personId: string) => {
+    const it = w.view[itemId].item;
+    const extra = s.sets[itemId][personId].wantsExtra;
+    return extra === null && it.minSets < it.maxSets ? `${it.minSets}–${it.maxSets}` : String(extra === false ? it.minSets : it.maxSets);
+  };
 
   let body: React.ReactNode;
   if (phase.kind === 'warmup') {
@@ -278,36 +303,52 @@ export default function Workout() {
     body = (
       <SetView
         key={`${phase.itemId}/${phase.person}`}
+        status={exerciseStatus(phase.itemId)}
         person={person(phase.person)}
         view={w.view[phase.itemId]}
         info={setInfo(s, phase.itemId, phase.person)}
         workingDone={Math.max(0, ps.done - it.warmupSets)}
         workingTotal={total}
-        totalLabel={ps.wantsExtra === null && it.minSets < it.maxSets ? `${it.minSets}–${it.maxSets}` : String(total)}
+        totalLabel={totalLabel(phase.itemId, phase.person)}
         firstOfExercise={ps.done === 0}
         prefillLoadG={current?.loadG ?? null}
         ghost={current?.ghost ?? null}
         partner={partnerId ? { ...person(partnerId), rest: s.rest[partnerId] } : null}
+        partnerResult={lastSet && lastSet.personId === partnerId ? <SetResult lastSet={lastSet} view={w.view[lastSet.workoutItemId]} onEdit={editSet} /> : null}
         now={now}
         onDone={done}
         onMenu={menu}
       />
     );
   } else {
-    const next = nextUp(s);
+    const next = upNext;
     const last = phase.last;
+    // Solo, the weight just corrected on this screen is the one for the next set.
+    const corrected = next && lastSet?.workoutItemId === next.item.id && lastSet.personId === next.person && lastSet.kind === setInfo(s, next.item.id, next.person).kind ? lastSet.loadG : null;
+    const questions = extraQuestions(s);
     body = (
       <RestView
+        status={exerciseStatus(next?.item.id)}
         people={s.people.filter((p) => s.active.includes(p)).map(person)}
         rests={s.rest}
         now={now}
         next={next ? person(next.person) : null}
         last={last ? { view: w.view[last.itemId], person: person(last.person) } : null}
         lastSet={lastSet}
-        askExtra={!!last && needsExtraAnswer(s, last.itemId, last.person) && s.active.includes(last.person)}
-        upcoming={next && next.item.id !== last?.itemId ? w.view[next.item.id] : null}
+        askExtra={questions.map((q) => person(q.person))}
+        nextSet={
+          next
+            ? {
+                view: w.view[next.item.id],
+                info: setInfo(s, next.item.id, next.person),
+                totalLabel: totalLabel(next.item.id, next.person),
+                loadG: corrected ?? current?.loadG ?? null,
+              }
+            : null
+        }
+        isNewExercise={!!next && next.item.id !== last?.itemId}
         line={last ? restLine(seedOf(w.id), Object.values(s.sets).reduce((n, byPerson) => n + Object.values(byPerson).reduce((m, ps) => m + ps.done, 0), 0) - 1) : null}
-        onAnswerExtra={(yes) => last && apply({ type: 'answerExtra', itemId: last.itemId, person: last.person, yes })}
+        onAnswerExtra={(id, yes) => apply({ type: 'answerExtra', itemId: questions[0].itemId, person: id, yes })}
         onEditSet={editSet}
         onStart={() => apply({ type: 'start' })}
         onFinish={finish}

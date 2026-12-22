@@ -5,6 +5,7 @@ import {
   type WorkoutState,
   createWorkout,
   currentItem,
+  extraQuestions,
   needsExtraAnswer,
   nextUp,
   pendingSignals,
@@ -217,16 +218,17 @@ test('Bartek ends halfway, Przemek finishes solo with sets kept', () => {
   for (let i = 0; i < 9; i++) s = reduce(reduce(s, { type: 'start' }), { type: 'done', now: i });
   s = reduce(s, { type: 'start' }); // B is mid-set on squat
   expect(s.phase).toMatchObject({ person: B });
-  s = reduce(s, { type: 'endFor', person: B });
+  s = reduce(s, { type: 'endFor', person: B, now: 99 });
   expect(s.phase).toEqual({ kind: 'between', last: null });
   expect(s.sets['1-2'][B].done).toBe(4);
+  expect(s.endedAt).toEqual({ [B]: 99 });
   const { s: end, steps } = playAll(s);
   expect(end.phase.kind).toBe('finished');
   expect(steps.every((x) => x.person === P)).toBe(true);
 });
 
 test('ending for the last person finishes the workout', () => {
-  const s = reduce(createWorkout(planItems(1), [P]), { type: 'endFor', person: P });
+  const s = reduce(createWorkout(planItems(1), [P]), { type: 'endFor', person: P, now: 1 });
   expect(s.phase.kind).toBe('finished');
 });
 
@@ -251,7 +253,11 @@ describe('phase 3 helpers', () => {
     const { s: end } = playAll(s);
     expect(personComplete(end, P)).toBe(true);
     for (const i of s.items) s = reduce(s, { type: 'skipItem', itemId: i.id });
-    expect(personComplete(s, B)).toBe(true);
+    expect(personComplete(s, B)).toBe(false); // everything skipped: the app asks
+    const oneSet = reduce(reduce(createWorkout(planItems(1), [P]), { type: 'startMain' }), { type: 'start' });
+    s = reduce(oneSet, { type: 'done', now: 0 });
+    for (const i of s.items) s = reduce(s, { type: 'skipItem', itemId: i.id });
+    expect(personComplete(s, P)).toBe(true);
   });
 
   test('pendingSignals: next person only, nothing during a set, past thresholds dropped', () => {
@@ -267,4 +273,39 @@ describe('phase 3 helpers', () => {
     expect(pendingSignals(s, 150_000)).toEqual([{ person: P, at: 180_000, kind: 'go' }]);
     expect(pendingSignals(reduce(s, { type: 'start' }), 10_000)).toEqual([]);
   });
+});
+
+test('undo takes back only the set, not what happened after it', () => {
+  let s = reduce(createWorkout(planItems(1), [P, B]), { type: 'startMain' });
+  s = reduce(reduce(s, { type: 'start' }), { type: 'done', now: 0 });
+  s = reduce(s, { type: 'skipItem', itemId: '1-7' });
+  s = reduce(s, { type: 'swapPeople' });
+  s = reduce(s, { type: 'endFor', person: B, now: 5 });
+  const u = reduce(s, { type: 'undo' });
+  expect(u).toMatchObject({ active: [P], skipped: ['1-7'], people: [B, P], phase: { kind: 'set', person: P, itemId: '1-2' }, undo: null });
+  expect(u.sets['1-2'][P].done).toBe(0);
+  expect(u.rest).toEqual({ [P]: null, [B]: null });
+
+  // The exercise was skipped since: the set goes, but nobody is sent back into it.
+  const skipped = reduce(reduce(s, { type: 'skipItem', itemId: '1-2' }), { type: 'undo' });
+  expect(skipped.phase).toEqual({ kind: 'between', last: null });
+  expect(skipped.sets['1-2'][P].done).toBe(0);
+});
+
+test('"Robisz trzecią?" stays until that person answers, and "no" works right before their set', () => {
+  let s = reduce(createWorkout(planItems(1), [P, B]), { type: 'startMain' });
+  for (const i of s.items) if (i.id !== '1-8') s = reduce(s, { type: 'skipItem', itemId: i.id });
+  const set = () => (s = reduce(reduce(s, { type: 'start' }), { type: 'done', now: 0 }));
+  set();
+  set();
+  expect(extraQuestions(s)).toEqual([]);
+  set();
+  expect(extraQuestions(s).map((q) => q.person)).toEqual([P]);
+  set(); // B did a set before P answered
+  expect(extraQuestions(s).map((q) => q.person)).toEqual([P, B]);
+  s = reduce(s, { type: 'answerExtra', itemId: '1-8', person: P, yes: false });
+  expect(nextUp(s)?.person).toBe(B);
+  s = reduce(s, { type: 'answerExtra', itemId: '1-8', person: B, yes: false });
+  expect(extraQuestions(s)).toEqual([]);
+  expect(nextUp(s)).toBeNull();
 });

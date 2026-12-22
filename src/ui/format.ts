@@ -18,6 +18,12 @@ export function formatScore(metric: Metric, value: number) {
   return metric === 'seconds' ? `${Math.round(value)} s` : `${Math.round(value)}`;
 }
 
+/** The goal of a set: "5" for a warm-up, "8–10" for a working set. */
+export function targetReps(item: { warmupReps: number | null; repsMin: number; repsMax: number }, kind: 'warmup' | 'working') {
+  if (kind === 'warmup') return `${item.warmupReps ?? 5}`;
+  return item.repsMin === item.repsMax ? `${item.repsMax}` : `${item.repsMin}–${item.repsMax}`;
+}
+
 /** "40×6", "wsp. 30×8", "12" for bodyweight, "?" for an empty set; "(C)" marks "ciężko". */
 export function formatSet(s: { loadG: number | null; reps: number | null; seconds: number | null; difficulty: string | null }, loadType: string) {
   const count = s.reps ?? (s.seconds !== null ? `${s.seconds} s` : '?');

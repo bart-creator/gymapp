@@ -1,11 +1,11 @@
 import { Image } from 'expo-image';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { exerciseMedia } from './exercise-media';
-import { resolveMedia } from '../sync/media';
+import { localMedia, resolveMedia } from '../sync/media';
 import { isVideo } from './media';
 import { color, space } from './theme';
 import { Txt } from './txt';
@@ -34,12 +34,13 @@ export function ExerciseArt({
   const reduce = useReducedMotion();
   const [play, setPlay] = useState(false);
   // A photo or film added on the other phone is fetched once and kept locally.
+  const local = useMemo(() => (mediaUri ? localMedia(mediaUri) : null), [mediaUri]);
   const [resolved, setResolved] = useState<{ from: string; uri: string | null } | null>(null);
   useEffect(() => {
     const from = mediaUri;
-    if (from?.startsWith('storage:')) resolveMedia(from).then((uri) => setResolved({ from, uri }), () => setResolved({ from, uri: null }));
-  }, [mediaUri]);
-  const own = mediaUri?.startsWith('storage:') ? (resolved?.from === mediaUri ? resolved.uri : null) : (mediaUri ?? null);
+    if (from && !local) resolveMedia(from).then((uri) => setResolved({ from, uri }), () => setResolved({ from, uri: null }));
+  }, [mediaUri, local]);
+  const own = local ?? (resolved?.from === mediaUri ? resolved?.uri : null);
   if (own && isVideo(own)) return <OwnVideo uri={own} maxWidth={maxWidth} paused={reduce && !play} onToggle={() => setPlay((p) => !p)} />;
   const source = own ? { uri: own } : slug ? exerciseMedia[slug] : undefined;
 
@@ -101,7 +102,7 @@ function OwnVideo({ uri, maxWidth, paused, onToggle }: { uri: string; maxWidth: 
 const styles = StyleSheet.create({
   paper: { backgroundColor: color.paper, borderRadius: 4, aspectRatio: 4 / 3, overflow: 'hidden', justifyContent: 'center' },
   image: { width: '100%', height: '100%' },
-  fill: { flex: 1, aspectRatio: undefined },
+  fill: { flex: 1, aspectRatio: 'auto' },
   missing: { textAlign: 'center', padding: space.l },
   play: {
     position: 'absolute',

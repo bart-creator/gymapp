@@ -66,3 +66,13 @@ test('storage: only household members reach their folder', async () => {
   expect((await as(C, (q) => q.query('select name from storage.objects'))).rows).toHaveLength(0);
   await expect(as(C, (q) => q.query("insert into storage.objects (bucket_id, name) values ('exercise-media', $1)", [`${h}/x.mp4`]))).rejects.toThrow();
 });
+
+test('storage: a member can re-send an uploaded file, a stranger cannot', async () => {
+  const { as } = await testServer();
+  const h = await as(A, async (q) => (await q.query<{ h: string }>('select create_household() as h')).rows[0].h);
+  const name = `${h}/film.mp4`;
+  await as(A, (q) => q.query("insert into storage.objects (bucket_id, name) values ('exercise-media', $1)", [name]));
+  const touch = "update storage.objects set name = name where name = $1 returning name";
+  expect((await as(A, (q) => q.query(touch, [name]))).rows).toHaveLength(1);
+  expect((await as(C, (q) => q.query(touch, [name]))).rows).toHaveLength(0);
+});

@@ -1,6 +1,6 @@
 import type { SQLiteBindValue } from 'expo-sqlite';
 
-import { expoDb } from '../db/client';
+import { expoDb, inTransaction } from '../db/client';
 import type { LocalSql } from './engine';
 
 const bind = (p: unknown[]) => p as SQLiteBindValue[];
@@ -11,5 +11,5 @@ export const localSql: LocalSql = {
   run: async (sql, params = []) => {
     await expoDb.$client.runAsync(sql, bind(params));
   },
-  transaction: (task) => expoDb.$client.withTransactionAsync(task),
+  transaction: inTransaction,
 };

@@ -28,6 +28,8 @@ export interface WorkoutState {
   skipped: string[];
   rest: Record<string, Rest | null>;
   phase: Phase;
+  /** When someone finished before the other person (ms). Absent in workouts saved by older versions. */
+  endedAt?: Record<string, number>;
   /** State before the last finished set, for "Cofnij ostatnią serię". */
   undo: WorkoutState | null;
 }
@@ -41,7 +43,7 @@ export type WorkoutEvent =
   | { type: 'skipItem'; itemId: string }
   | { type: 'reorder'; itemIds: string[] }
   | { type: 'swapPeople' }
-  | { type: 'endFor'; person: string }
+  | { type: 'endFor'; person: string; now: number }
   | { type: 'undo' }
   | { type: 'finish' };
 
@@ -106,6 +108,13 @@ export function needsExtraAnswer(s: WorkoutState, itemId: string, person: string
   const ps = s.sets[itemId][person];
   const working = ps.done - item.warmupSets;
   return item.minSets < item.maxSets && ps.wantsExtra === null && working >= item.minSets && working < item.maxSets;
+}
+
+/** Everyone who still owes an answer about the extra set of the current exercise, asked until they give one. */
+export function extraQuestions(s: WorkoutState): { person: string; itemId: string }[] {
+  const item = s.phase.kind === 'between' ? currentItem(s) : null;
+  if (!item) return [];
+  return s.people.filter((p) => s.active.includes(p) && needsExtraAnswer(s, item.id, p)).map((person) => ({ person, itemId: item.id }));
 }
 
 export function reduce(s: WorkoutState, e: WorkoutEvent): WorkoutState {
@@ -179,22 +188,35 @@ export function reduce(s: WorkoutState, e: WorkoutEvent): WorkoutState {
       return {
         ...s,
         active,
+        endedAt: { ...s.endedAt, [e.person]: e.now },
         rest: { ...s.rest, [e.person]: null },
         phase: active.length === 0 ? { kind: 'finished' } : wasDoingSet ? { kind: 'between', last: null } : s.phase,
       };
     }
 
-    case 'undo':
-      return s.undo ?? s;
+    case 'undo': {
+      // Only the set is taken back: skips, a new order or someone leaving since then stay.
+      const u = s.undo;
+      if (u?.phase.kind !== 'set') return s;
+      const { person, itemId } = u.phase;
+      const canRedo = s.active.includes(person) && !s.skipped.includes(itemId);
+      return {
+        ...s,
+        sets: { ...s.sets, [itemId]: { ...s.sets[itemId], [person]: u.sets[itemId][person] } },
+        rest: Object.fromEntries(s.people.map((p) => [p, s.active.includes(p) ? u.rest[p] : null])),
+        phase: canRedo ? u.phase : { kind: 'between', last: null },
+        undo: null,
+      };
+    }
 
     case 'finish':
       return { ...s, phase: { kind: 'finished' } };
   }
 }
 
-/** Did this person do at least the minimum of every exercise that was not skipped? */
+/** Did this person do at least one set, and the minimum of every exercise that was not skipped? */
 export function personComplete(s: WorkoutState, person: string): boolean {
-  return s.items.every((i) => s.skipped.includes(i.id) || s.sets[i.id][person].done >= i.warmupSets + i.minSets);
+  return s.items.some((i) => s.sets[i.id][person].done > 0) && s.items.every((i) => s.skipped.includes(i.id) || s.sets[i.id][person].done >= i.warmupSets + i.minSets);
 }
 
 /**

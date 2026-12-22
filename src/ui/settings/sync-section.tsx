@@ -55,6 +55,45 @@ export function SyncSection() {
     return <Txt color={color.muted}>Synchronizacja nie jest jeszcze skonfigurowana. Apka działa w pełni bez niej.</Txt>;
   }
 
+  const join = (
+    <>
+      <TextInput
+        accessibilityLabel="Kod z pierwszego telefonu"
+        value={code}
+        onChangeText={(t) => setCode(t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
+        placeholder="Kod z pierwszego telefonu"
+        placeholderTextColor={color.faint}
+        autoCapitalize="characters"
+        autoCorrect={false}
+        style={styles.input}
+      />
+      <Button
+        label="Połącz z kodem"
+        onPress={() =>
+          run(async () => {
+            if (code.length !== 8) return setMessage('Kod ma 8 znaków.');
+            if (await repo.activeWorkout(db)) return setMessage('Najpierw zakończ trwający trening.');
+            const ok = await confirm(
+              'Połączyć ten telefon?',
+              'Dane z tego telefonu zostaną zastąpione danymi z pierwszego. Jeśli są tu treningi, których tam nie ma, najpierw zapisz kopię zapasową.',
+              'Połącz',
+            );
+            if (!ok) return;
+            const h = await redeemPairingCode(code);
+            if (!h) return setMessage('Ten kod jest zły albo wygasł. Poproś o nowy na pierwszym telefonie.');
+            if (h === household) return setMessage('To kod z tego telefonu. Wpisz go na drugim.');
+            await syncSafely(); // let a running sync finish, or it could write into the new household's data
+            await joinHousehold(localSql, supabaseRemote, h);
+            setHousehold(h);
+            setCode('');
+            setShownCode(null);
+            await syncSafely();
+          })
+        }
+      />
+    </>
+  );
+
   if (!household) {
     return (
       <View style={{ gap: space.m }}>
@@ -70,37 +109,7 @@ export function SyncSection() {
             })
           }
         />
-        <TextInput
-          accessibilityLabel="Kod z pierwszego telefonu"
-          value={code}
-          onChangeText={(t) => setCode(t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
-          placeholder="Kod z pierwszego telefonu"
-          placeholderTextColor={color.faint}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          style={styles.input}
-        />
-        <Button
-          label="Połącz z kodem"
-          onPress={() =>
-            run(async () => {
-              if (code.length !== 8) return setMessage('Kod ma 8 znaków.');
-              if (await repo.activeWorkout(db)) return setMessage('Najpierw zakończ trwający trening.');
-              const ok = await confirm(
-                'Połączyć ten telefon?',
-                'Dane z tego telefonu zostaną zastąpione danymi z pierwszego. Jeśli są tu treningi, których tam nie ma, najpierw zapisz kopię zapasową.',
-                'Połącz',
-              );
-              if (!ok) return;
-              const h = await redeemPairingCode(code);
-              if (!h) return setMessage('Ten kod jest zły albo wygasł. Poproś o nowy na pierwszym telefonie.');
-              await joinHousehold(localSql, supabaseRemote, h);
-              setHousehold(h);
-              setCode('');
-              await syncSafely();
-            })
-          }
-        />
+        {join}
         {message ? <Txt color={color.chalk}>{message}</Txt> : null}
       </View>
     );
@@ -131,6 +140,10 @@ export function SyncSection() {
           </Txt>
         </View>
       ) : null}
+      <Txt variant="caption" color={color.muted}>
+        Ten telefon miał być drugi? Wpisz kod z pierwszego.
+      </Txt>
+      {join}
       {busy ? <Txt variant="caption" color={color.muted}>Chwilę…</Txt> : null}
       {message ? <Txt color={color.chalk}>{message}</Txt> : null}
     </View>

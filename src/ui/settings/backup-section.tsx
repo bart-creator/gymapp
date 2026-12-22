@@ -27,9 +27,18 @@ export function BackupSection() {
           text: 'Wczytaj',
           style: 'destructive',
           onPress: async () => {
-            await restoreBackup(localSql, b);
-            setMessage('Kopia wczytana.');
-            syncSafely();
+            try {
+              await syncSafely(); // let a running sync finish, or it could mix its rows into the backup
+              const unpaired = await restoreBackup(localSql, b);
+              setMessage(
+                unpaired
+                  ? 'Kopia wczytana. Ten telefon jest teraz odłączony: w Synchronizacji wybierz „To pierwszy telefon”, a drugi połącz kodem.'
+                  : 'Kopia wczytana.',
+              );
+              syncSafely();
+            } catch (e) {
+              setMessage(`Nie udało się wczytać kopii: ${(e as Error).message}`);
+            }
           },
         },
       ]);

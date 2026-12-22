@@ -60,8 +60,8 @@ export const supabaseRemote: Remote = {
     if (error) throw error;
     return (data ?? []).map((r) => ({ id: r.id as string, server_rev: Number(r.server_rev) }));
   },
-  async pull(table, since, limit) {
-    const { data, error } = await client().from(table).select('*').gt('server_rev', since).order('server_rev').limit(limit);
+  async pull(table, householdId, since, limit) {
+    const { data, error } = await client().from(table).select('*').eq('household_id', householdId).gt('server_rev', since).order('server_rev').limit(limit);
     if (error) throw error;
     return (data ?? []) as Row[];
   },

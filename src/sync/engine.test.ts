@@ -6,10 +6,13 @@ import { eq } from 'drizzle-orm';
 import * as repo from '../db/repo';
 import * as schema from '../db/schema';
 import { testDb } from '../db/test-db';
-import { type Remote, type Row, TABLES, joinHousehold, pendingCount, setMeta, syncNow } from './engine';
+import { buildBackup, restoreBackup } from './backup';
+import { type Remote, type Row, TABLES, getMeta, joinHousehold, pendingCount, setMeta, syncNow } from './engine';
 import { testServer } from './test-server';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID() }));
+
+jest.setTimeout(30_000); // each test boots its own Postgres
 
 type Server = Awaited<ReturnType<typeof testServer>>;
 const plain = (r: Record<string, unknown>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'bigint' ? Number(v) : v])) as Row;
@@ -35,8 +38,8 @@ function remoteFor(server: Server, userId: string): Remote & { pushes: number } 
       }
       return out;
     },
-    async pull(table: string, since: number, limit: number) {
-      const res = await server.as(userId, (q) => q.query<Record<string, unknown>>(`select * from ${table} where server_rev > $1 order by server_rev limit $2`, [since, limit]));
+    async pull(table: string, householdId: string, since: number, limit: number) {
+      const res = await server.as(userId, (q) => q.query<Record<string, unknown>>(`select * from ${table} where household_id = $1 and server_rev > $2 order by server_rev limit $3`, [householdId, since, limit]));
       return res.rows.map(plain);
     },
   };
@@ -124,4 +127,69 @@ test('a phone without a household does not sync', async () => {
   const a = await phone();
   expect(await syncNow(a.sql, remoteFor(server, a.user))).toEqual({ synced: false });
   expect(await count(server, 'people')).toBe(0);
+});
+
+const createHousehold = (server: Server, user: string) => server.as(user, async (q) => (await q.query<{ h: string }>('select create_household() as h')).rows[0].h);
+
+test('both phones lost: a restored backup syncs into a new household, and the second phone can join it', async () => {
+  const server = await testServer();
+  const old = await phone();
+  await setMeta(old.sql, 'household_id', await createHousehold(server, old.user));
+  const P = (await repo.getPeople(old.db)).find((p) => p.slug === 'przemek')!.id;
+  const done = await repo.startWorkout(old.db, 1, [P]);
+  await repo.logSet(old.db, { workoutItemId: done.state.items[0].id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 6, seconds: null, difficulty: null });
+  await repo.finishWorkout(old.db, done.workoutId, { [P]: true });
+  await repo.startNextCycle(old.db);
+  await repo.startWorkout(old.db, 2, [P]); // still running when the backup is made
+  await syncNow(old.sql, remoteFor(server, old.user));
+  const backup = await buildBackup(old.sql);
+
+  // Restoring on the phone it came from keeps it paired and keeps the ids.
+  expect(await restoreBackup(old.sql, backup)).toBe(false);
+  expect((await repo.getPeople(old.db)).map((p) => p.id)).toContain(P);
+
+  // The new phone was already paired somewhere else by mistake: the restore unpairs it.
+  const a = await phone();
+  const ra = remoteFor(server, a.user);
+  await setMeta(a.sql, 'household_id', await createHousehold(server, a.user));
+  await syncNow(a.sql, ra);
+  expect(await restoreBackup(a.sql, backup)).toBe(true);
+  expect(await getMeta(a.sql, 'household_id')).toBeNull();
+  const running = (await repo.activeWorkout(a.db))!;
+  expect(Object.keys(await repo.workoutView(a.db, running.id))).toEqual(expect.arrayContaining(running.state.items.map((i) => i.id)));
+
+  const h = await createHousehold(server, a.user);
+  await setMeta(a.sql, 'household_id', h);
+  await syncNow(a.sql, ra);
+  expect(await pendingCount(a.sql)).toBe(0);
+  // This account is in two households now; only the current one is pulled.
+  expect(await repo.getPeople(a.db)).toHaveLength(2);
+
+  // A second phone that also tapped "To pierwszy telefon" can still join, without mixing in its own household.
+  const b = await phone();
+  const rb = remoteFor(server, b.user);
+  await setMeta(b.sql, 'household_id', await createHousehold(server, b.user));
+  await syncNow(b.sql, rb);
+  const code = await server.as(a.user, async (q) => (await q.query<{ c: string }>('select create_pairing_code($1) as c', [h])).rows[0].c);
+  await server.as(b.user, (q) => q.query('select redeem_pairing_code($1)', [code]));
+  await joinHousehold(b.sql, rb, h);
+  await syncNow(b.sql, rb);
+  expect(await repo.getPeople(b.db)).toHaveLength(2);
+  const [w] = await repo.finishedWorkouts(b.db);
+  expect((await repo.setsForWorkout(b.db, w.id))[0]).toMatchObject({ loadG: 40_000, reps: 6 });
+  expect((await repo.currentCycle(b.db)).number).toBe(2);
+});
+
+test('an exercise waits for its film to upload; everything else goes', async () => {
+  const server = await testServer();
+  const a = await phone();
+  const ra = remoteFor(server, a.user);
+  await setMeta(a.sql, 'household_id', await createHousehold(server, a.user));
+  const id = await repo.createExercise(a.db, { name: 'Własne', loadType: 'stack', mediaUri: 'local:film.mp4' });
+  await syncNow(a.sql, ra);
+  expect(await count(server, 'exercises')).toBe(23);
+  expect((await repo.library(a.db)).find((e) => e.id === id)!.mediaUri).toBe('local:film.mp4');
+  await repo.updateExercise(a.db, id, { mediaUri: 'storage:h/film.mp4' }, Date.now() + 1000);
+  await syncNow(a.sql, ra);
+  expect(await count(server, 'exercises')).toBe(24);
 });

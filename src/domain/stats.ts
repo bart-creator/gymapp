@@ -57,6 +57,11 @@ export function lowerIsBetter(m: Metric): boolean {
   return m === 'assistance';
 }
 
+/** A set that cannot count yet: no reps or seconds, or no load where the exercise needs one. */
+export function setMissing(loadType: LoadType, s: Pick<StatSet, 'loadG' | 'reps' | 'seconds'>): boolean {
+  return (s.reps === null && s.seconds === null) || (s.loadG === null && loadType !== 'bodyweight' && loadType !== 'band');
+}
+
 /** Only filled-in working sets count. */
 function usable(sets: StatSet[]): StatSet[] {
   return sets.filter((s) => s.kind === 'working' && (s.reps !== null || s.seconds !== null));

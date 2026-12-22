@@ -30,7 +30,20 @@ function PressScale({ style, onPressIn, onPressOut, haptic = true, ...rest }: Pr
 }
 
 /** The one big action of a screen: full width, at least 72 pt, at the bottom within thumb reach. */
-export function BigButton({ label, onPress, tint = color.chalk, disabled }: { label: string; onPress: () => void; tint?: string; disabled?: boolean }) {
+export function BigButton({
+  label,
+  hint,
+  onPress,
+  tint = color.chalk,
+  disabled,
+}: {
+  label: string;
+  /** When to tap it or what follows, in one short line under the label. */
+  hint?: string;
+  onPress: () => void;
+  tint?: string;
+  disabled?: boolean;
+}) {
   return (
     <PressScale
       accessibilityRole="button"
@@ -41,6 +54,11 @@ export function BigButton({ label, onPress, tint = color.chalk, disabled }: { la
       <Txt variant="button" color={color.ground}>
         {label}
       </Txt>
+      {hint ? (
+        <Txt variant="label" color={color.ground} style={{ textAlign: 'center' }}>
+          {hint}
+        </Txt>
+      ) : null}
     </PressScale>
   );
 }
@@ -69,7 +87,7 @@ export function Button({
       onPress={onPress}
       style={[
         styles.small,
-        flex ? { flex: 1 } : {},
+        flex ? { flex: 1, paddingHorizontal: space.s } : {},
         { borderColor: selected ? tint : color.line, backgroundColor: selected ? tint : 'transparent' },
       ]}>
       <Txt variant="small" color={selected ? color.ground : tint} numberOfLines={1} adjustsFontSizeToFit>
@@ -85,7 +103,7 @@ export function BottomBar({ children }: { children: React.ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  big: { minHeight: touch.primary, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.l },
+  big: { minHeight: touch.primary, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space.l, paddingVertical: space.s },
   small: {
     minHeight: touch.min,
     borderRadius: 8,

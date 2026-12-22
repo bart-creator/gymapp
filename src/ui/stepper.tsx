@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { color, font, space, touch } from './theme';
@@ -17,6 +17,7 @@ export function Stepper({
   parse,
   onChange,
   unit,
+  inline,
 }: {
   label: string;
   caption?: string;
@@ -26,6 +27,8 @@ export function Stepper({
   parse: (text: string) => number | null;
   onChange: (v: number | null) => void;
   unit?: string;
+  /** Label beside the buttons instead of above: half the height, for the rest screen. */
+  inline?: boolean;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const empty = value === null;
@@ -33,13 +36,26 @@ export function Stepper({
     if (editing !== null) onChange(editing.trim() === '' ? null : (parse(editing) ?? value));
     setEditing(null);
   };
+  // The big button can close the screen while the keyboard is still open: save what was typed then too.
+  const pending = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    pending.current = editing === null ? null : commit;
+  });
+  useEffect(() => () => pending.current?.(), []);
 
   return (
     <View style={{ gap: space.xs }}>
-      <Txt variant="label" color={color.muted}>
-        {label}
-      </Txt>
+      {inline ? null : (
+        <Txt variant="label" color={color.muted}>
+          {label}
+        </Txt>
+      )}
       <View style={styles.row}>
+        {inline ? (
+          <Txt variant="label" color={color.muted} maxFontSizeMultiplier={1.4} style={styles.side}>
+            {label}
+          </Txt>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${label}: mniej`}
@@ -87,8 +103,9 @@ export function Stepper({
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'stretch', gap: space.s },
+  side: { width: 96, alignSelf: 'center' },
   btn: {
-    width: 64,
+    width: 60,
     minHeight: touch.min + 8,
     borderRadius: 8,
     backgroundColor: color.raised,
@@ -108,5 +125,5 @@ const styles = StyleSheet.create({
     paddingTop: space.xs,
   },
   empty: { borderColor: color.chalk, borderStyle: 'dashed' },
-  input: { fontFamily: font.display, fontSize: 44, color: color.chalk, minWidth: 48, textAlign: 'center', padding: 0 },
+  input: { fontFamily: font.display, fontSize: 44, color: color.chalk, width: 88, textAlign: 'center', padding: 0 },
 });

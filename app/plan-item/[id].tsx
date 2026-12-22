@@ -195,7 +195,7 @@ export default function PlanItem() {
             onChange={(v) => v && plan({ restMaxS: v, restMinS: item.restMinS === null ? null : Math.min(item.restMinS, v) })}
           />
           <View style={styles.choice}>
-            <Button flex label="Rozgrzewka 1 × 5" selected={item.warmupSets > 0} onPress={() => plan({ warmupSets: item.warmupSets ? 0 : 1 })} />
+            <Button flex label="Rozgrzewka 1 × 5" selected={item.warmupSets > 0} onPress={() => plan({ warmupSets: item.warmupSets ? 0 : 1, warmupReps: item.warmupReps ?? 5 })} />
             <Button flex label="Na stronę" selected={item.perSide} onPress={() => plan({ perSide: !item.perSide })} />
           </View>
         </Section>

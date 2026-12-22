@@ -19,6 +19,13 @@ const row = (label: string, name: string, extra: Partial<CoachRow> = {}): CoachR
   ...extra,
 });
 
+test('workouts past week VIII get their own columns', () => {
+  const set = { day: 1, week: 9, exerciseId: 'Martwy ciąg', kind: 'working' as const, loadG: 40_000, reps: 6, seconds: null, difficulty: null };
+  const rows = coachSheet({ 1: [row('2', 'Martwy ciąg')], 2: [] }, [set]);
+  expect(rows[1].at(-1)).toBe('Tydz 9');
+  expect(rows[2].at(-1)).toBe('40×6');
+});
+
 test('coach sheet: weeks as columns, coach notation, legend; xlsx opens back', () => {
   const plan = {
     1: [row('1a', 'Bird dog', { checkOnly: true, loadType: 'bodyweight' }), row('2', 'Martwy ciąg', { warmupSets: 1, warmupReps: 5 })],

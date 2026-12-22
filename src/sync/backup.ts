@@ -1,4 +1,6 @@
-import { type LocalSql, type Row, TABLES, type Table, apply } from './engine';
+import { randomUUID } from 'expo-crypto';
+
+import { type LocalSql, type Row, TABLES, type Table, apply, getMeta } from './engine';
 
 export const BACKUP_FORMAT = 'gymapp-backup';
 
@@ -32,11 +34,29 @@ export function parseBackup(text: string): Backup {
   return b as Backup;
 }
 
-/** Replaces this phone's data with the backup. Rows are marked unsent, so a paired phone uploads them again. */
+/** Gives every row a new id and follows it everywhere it is mentioned, also inside a running workout's state_json. */
+function withNewIds(tables: Backup['tables']): Backup['tables'] {
+  const ids = new Map(TABLES.flatMap((t) => tables[t].map((r) => [r.id, randomUUID() as string])));
+  // A later cycle's id is "<uuid>:<number>" (startNextCycle).
+  const text = JSON.stringify(tables).replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::\d+)?/gi, (m) => ids.get(m) ?? m);
+  return JSON.parse(text);
+}
+
+/**
+ * Replaces this phone's data with the backup. Rows are marked unsent, so a paired phone uploads them again.
+ * Unless this phone is paired in the household the backup comes from, the rows get new ids (the server would refuse
+ * ids that belong to a household this account is not in) and the phone is unpaired. Returns whether it was unpaired.
+ */
 export async function restoreBackup(local: LocalSql, b: Backup) {
+  const paired = (await getMeta(local, 'household_id')) !== null;
+  const here = new Set((await local.all<{ id: string }>('SELECT id FROM people')).map((p) => p.id));
+  const sameHousehold = paired && b.tables.people.some((p) => here.has(p.id));
+  const tables = sameHousehold ? b.tables : withNewIds(b.tables);
   await local.transaction(async () => {
     for (const t of [...TABLES].reverse()) await local.run(`DELETE FROM ${t}`);
-    for (const t of TABLES) await apply(local, t, b.tables[t].map((r) => ({ ...r, server_rev: null })));
+    for (const t of TABLES) await apply(local, t, tables[t].map((r) => ({ ...r, server_rev: null })));
     await local.run("DELETE FROM sync_meta WHERE key LIKE 'rev:%'");
+    if (!sameHousehold) await local.run("DELETE FROM sync_meta WHERE key = 'household_id'");
   });
+  return paired && !sameHousehold;
 }

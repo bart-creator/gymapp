@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db } from '@/db/client';
@@ -98,14 +98,30 @@ function BodyWeight({ person }: { person: Person }) {
   const [draft, setDraft] = useState<number | null>(null);
   const [saved, setSaved] = useState(false);
 
+  const reload = useCallback(async () => {
+    const ws = await repo.bodyWeights(db, person.id);
+    setLast(ws[0] ?? null);
+    setDraft(ws[0]?.grams ?? null);
+  }, [person.id]);
   useFocusEffect(
     useCallback(() => {
-      repo.bodyWeights(db, person.id).then((ws) => {
-        setLast(ws[0] ?? null);
-        setDraft(ws[0]?.grams ?? null);
-      });
-    }, [person.id]),
+      reload();
+    }, [reload]),
   );
+
+  const remove = (w: Weight) =>
+    Alert.alert('Usunąć pomiar?', `${person.name}: ${formatKg(w.grams)} kg, ${shortDate(w.measuredAt)}. Statystyki przeliczą się bez niego.`, [
+      { text: 'Anuluj', style: 'cancel' },
+      {
+        text: 'Usuń',
+        style: 'destructive',
+        onPress: async () => {
+          await repo.deleteBodyWeight(db, w.id);
+          setSaved(false);
+          await reload();
+        },
+      },
+    ]);
 
   return (
     <View style={{ gap: space.s }}>
@@ -133,6 +149,7 @@ function BodyWeight({ person }: { person: Person }) {
           setLast((await repo.bodyWeights(db, person.id))[0]);
         }}
       />
+      {last ? <Button label="Usuń ostatni pomiar" tint={color.muted} onPress={() => remove(last)} /> : null}
     </View>
   );
 }

@@ -18,8 +18,11 @@ test('backup round trip restores everything and refuses broken files', async () 
   const b = testDb();
   await repo.seed(b.db); // a phone with its own starter data
   await restoreBackup(b.sql, parseBackup(text));
-  expect((await repo.getPeople(b.db)).map((p) => p.id).sort()).toEqual((await repo.getPeople(a.db)).map((p) => p.id).sort());
-  expect(await repo.setsForWorkout(b.db, w.workoutId)).toHaveLength(1);
+  // Not paired: the rows get new ids, everything still points where it did.
+  expect((await repo.getPeople(b.db)).map((p) => p.name).sort()).toEqual(['Bartek', 'Przemek']);
+  const [restored] = await repo.finishedWorkouts(b.db);
+  expect(restored.id).not.toBe(w.workoutId);
+  expect(await repo.setsForWorkout(b.db, restored.id)).toHaveLength(1);
   expect(await pendingCount(b.sql)).toBeGreaterThan(0); // will be uploaded once paired
 
   expect(() => parseBackup('nie json')).toThrow('zły format');

@@ -16,8 +16,8 @@ export interface LocalSql {
 export interface Remote {
   /** Upserts rows; returns the ones the server stored, with their new server_rev. */
   push(table: string, rows: Row[]): Promise<{ id: string; server_rev: number }[]>;
-  /** Rows with server_rev > since, ascending, at most `limit`. */
-  pull(table: string, since: number, limit: number): Promise<Row[]>;
+  /** The household's rows with server_rev > since, ascending, at most `limit`. An account can belong to more than one. */
+  pull(table: string, householdId: string, since: number, limit: number): Promise<Row[]>;
 }
 
 /** Parents before children, so a reader on the other phone never sees a set without its workout. */
@@ -38,8 +38,9 @@ export type Table = (typeof TABLES)[number];
 const LOCAL_ONLY = new Set(['state_json', 'server_rev']);
 const PAGE = 500;
 
-/** The in-progress workout stays on the phone until it is finished. */
-const FINISHED_ONLY: Partial<Record<Table, string>> = {
+/** What may leave the phone: finished workouts only, and an own film only once its file is uploaded (media.ts). */
+const PUSHABLE: Partial<Record<Table, string>> = {
+  exercises: "(media_uri IS NULL OR media_uri LIKE 'storage:%')",
   workouts: 'finished_at IS NOT NULL',
   workout_participants: 'workout_id IN (SELECT id FROM workouts WHERE finished_at IS NOT NULL)',
   workout_items: 'workout_id IN (SELECT id FROM workouts WHERE finished_at IS NOT NULL)',
@@ -58,7 +59,7 @@ export async function setMeta(local: LocalSql, key: string, value: string) {
 export async function pendingCount(local: LocalSql) {
   let n = 0;
   for (const t of TABLES) {
-    const filter = FINISHED_ONLY[t] ? ` AND ${FINISHED_ONLY[t]}` : '';
+    const filter = PUSHABLE[t] ? ` AND ${PUSHABLE[t]}` : '';
     n += (await local.all<{ n: number }>(`SELECT count(*) AS n FROM ${t} WHERE server_rev IS NULL${filter}`))[0].n;
   }
   return n;
@@ -66,7 +67,7 @@ export async function pendingCount(local: LocalSql) {
 
 export async function push(local: LocalSql, remote: Remote, householdId: string) {
   for (const t of TABLES) {
-    const filter = FINISHED_ONLY[t] ? ` AND ${FINISHED_ONLY[t]}` : '';
+    const filter = PUSHABLE[t] ? ` AND ${PUSHABLE[t]}` : '';
     for (;;) {
       const rows = await local.all<Row>(`SELECT * FROM ${t} WHERE server_rev IS NULL${filter} LIMIT ${PAGE}`);
       if (!rows.length) break;
@@ -111,11 +112,11 @@ export async function apply(local: LocalSql, t: Table, rows: Row[]) {
   }
 }
 
-export async function pull(local: LocalSql, remote: Remote) {
+export async function pull(local: LocalSql, remote: Remote, householdId: string) {
   for (const t of TABLES) {
     let since = Number((await getMeta(local, `rev:${t}`)) ?? 0);
     for (;;) {
-      const rows = await remote.pull(t, since, PAGE);
+      const rows = await remote.pull(t, householdId, since, PAGE);
       if (!rows.length) break;
       await local.transaction(async () => {
         await apply(local, t, rows);
@@ -132,7 +133,7 @@ export async function syncNow(local: LocalSql, remote: Remote) {
   const household = await getMeta(local, 'household_id');
   if (!household) return { synced: false as const };
   await push(local, remote, household);
-  await pull(local, remote);
+  await pull(local, remote, household);
   return { synced: true as const };
 }
 
@@ -145,7 +146,7 @@ export async function joinHousehold(local: LocalSql, remote: Remote, householdId
   for (const t of TABLES) {
     all[t] = [];
     for (let since = 0; ; ) {
-      const rows = await remote.pull(t, since, PAGE);
+      const rows = await remote.pull(t, householdId, since, PAGE);
       all[t]!.push(...rows);
       if (rows.length < PAGE) break;
       since = Math.max(...rows.map((r) => Number(r.server_rev)));

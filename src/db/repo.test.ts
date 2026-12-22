@@ -92,15 +92,15 @@ test('prefill: weight from earlier today, else last time; reps from the same set
   const squat = first.state.items.find((i) => i.exerciseId && i.warmupSets === 1 && i !== first.state.items[0])!;
   const q = (workoutId: string, setIndex: number) => ({ workoutId, exerciseId: squat.exerciseId, personId: P, kind: 'working' as const, setIndex });
 
-  expect(await repo.prefillSet(db, q(first.workoutId, 1))).toEqual({ loadG: null, reps: null, ghost: null });
+  expect(await repo.prefillSet(db, q(first.workoutId, 1))).toEqual({ loadG: null, reps: null, seconds: null, ghost: null });
   await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 7, seconds: null, difficulty: null }, 2);
   await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 2, loadG: 42_500, reps: 6, seconds: null, difficulty: null }, 3);
-  expect(await repo.prefillSet(db, q(first.workoutId, 3))).toEqual({ loadG: 42_500, reps: null, ghost: null });
+  expect(await repo.prefillSet(db, q(first.workoutId, 3))).toEqual({ loadG: 42_500, reps: null, seconds: null, ghost: null });
   await repo.finishWorkout(db, first.workoutId, { [P]: true }, 4);
 
   const second = await repo.startWorkout(db, 1, [P], 5);
-  expect(await repo.prefillSet(db, q(second.workoutId, 1))).toEqual({ loadG: 40_000, reps: 7, ghost: { loadG: 40_000, reps: 7, seconds: null } });
-  expect(await repo.prefillSet(db, q(second.workoutId, 2))).toEqual({ loadG: 42_500, reps: 6, ghost: { loadG: 42_500, reps: 6, seconds: null } });
+  expect(await repo.prefillSet(db, q(second.workoutId, 1))).toEqual({ loadG: 40_000, reps: 7, seconds: null, ghost: { loadG: 40_000, reps: 7, seconds: null } });
+  expect(await repo.prefillSet(db, q(second.workoutId, 2))).toEqual({ loadG: 42_500, reps: 6, seconds: null, ghost: { loadG: 42_500, reps: 6, seconds: null } });
   expect((await repo.lastSetOf(db, first.workoutId))!.setIndex).toBe(2);
 });
 
@@ -244,4 +244,81 @@ test('ghost stays away after a "ciężko" set; record check needs history and st
   expect((await repo.prefillSet(db, q(w2.workoutId))).ghost).toBeNull();
   expect(await repo.wouldBeRecord(db, dl.exerciseId, P, { loadG: 40_000, reps: 6, seconds: null }, 21)).toBe(false); // a tie
   expect(await repo.wouldBeRecord(db, dl.exerciseId, P, { loadG: 40_000, reps: 7, seconds: null }, 21)).toBe(true);
+});
+
+describe('logic audit fixes', () => {
+  const none = { seconds: null, difficulty: null };
+
+  test('working weight is not taken from the warm-up set; seconds are pre-filled', async () => {
+    const { db, P } = await seeded();
+    const a = await repo.startWorkout(db, 1, [P], 1);
+    const [dl] = a.state.items;
+    await repo.logSet(db, { workoutItemId: dl.id, personId: P, kind: 'warmup', setIndex: 1, loadG: 20_000, reps: 5, ...none }, 2);
+    await repo.logSet(db, { workoutItemId: dl.id, personId: P, kind: 'working', setIndex: 1, loadG: 60_000, reps: null, seconds: 45, difficulty: null }, 3);
+    await repo.finishWorkout(db, a.workoutId, { [P]: true }, 4);
+    const b = await repo.startWorkout(db, 1, [P], 5);
+    await repo.logSet(db, { workoutItemId: b.state.items[0].id, personId: P, kind: 'warmup', setIndex: 1, loadG: 20_000, reps: 5, ...none }, 6);
+    expect(await repo.prefillSet(db, { workoutId: b.workoutId, exerciseId: dl.exerciseId, personId: P, kind: 'working', setIndex: 1 })).toMatchObject({ loadG: 60_000, seconds: 45 });
+  });
+
+  test('summary: own finish time, and reps without kilograms are reported', async () => {
+    const { db, P, B } = await seeded();
+    const w = await repo.startWorkout(db, 1, [P, B], 0);
+    await repo.logSet(db, { workoutItemId: w.state.items[0].id, personId: B, kind: 'working', setIndex: 1, loadG: null, reps: 6, ...none }, 1);
+    const bodyweight = Object.values(await repo.workoutView(db, w.workoutId)).find((v) => v.exercise.slug === 'back-extension')!;
+    await repo.logSet(db, { workoutItemId: bodyweight.item.id, personId: B, kind: 'working', setIndex: 1, loadG: null, reps: 10, ...none }, 2);
+    await repo.finishWorkout(db, w.workoutId, { [P]: true, [B]: false }, 3_600_000, { [B]: 600_000 });
+    const rows = await repo.workoutSummary(db, w.workoutId);
+    expect(rows.find((r) => r.personId === B)).toMatchObject({ durationMs: 600_000, emptySets: 1 });
+    expect(rows.find((r) => r.personId === P)!.durationMs).toBe(3_600_000);
+  });
+
+  test('next cycle starts at week 1, keeps history, and has the same id on both phones', async () => {
+    const { db, P } = await seeded();
+    const first = await repo.currentCycle(db);
+    const a = await repo.startWorkout(db, 1, [P], 10);
+    await repo.logSet(db, { workoutItemId: a.state.items[0].id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 5, ...none }, 11);
+    await expect(repo.startNextCycle(db)).rejects.toThrow();
+    await repo.finishWorkout(db, a.workoutId, { [P]: true }, 12);
+    const b = await repo.startWorkout(db, 1, [P], 20);
+    await repo.logSet(db, { workoutItemId: b.state.items[0].id, personId: P, kind: 'working', setIndex: 1, loadG: 50_000, reps: 5, ...none }, 21);
+    await repo.finishWorkout(db, b.workoutId, { [P]: true }, 22);
+    const sum = await repo.cycleSummary(db, P, first.id);
+    expect(sum.records).toBe(1);
+    expect(sum.progressPct).toBeCloseTo((10 / 60) * 100);
+
+    await repo.startNextCycle(db, 30);
+    const second = await repo.currentCycle(db);
+    expect(second).toMatchObject({ id: `${first.id}:2`, number: 2 });
+    expect(await repo.dayCounts(db, P, second.id)).toEqual({ day1: 0, day2: 0 });
+    expect(await repo.finishedWorkouts(db)).toHaveLength(2);
+    await repo.startNextCycle(db, 40);
+    expect(await repo.currentCycle(db)).toMatchObject({ id: `${first.id}:3`, number: 3 });
+  });
+
+  test('changing "zaliczony" renumbers later weeks of that person and day only', async () => {
+    const { db, P, B } = await seeded();
+    const ids: string[] = [];
+    for (const t of [10, 20, 30]) {
+      const w = await repo.startWorkout(db, 1, [P, B], t);
+      await repo.finishWorkout(db, w.workoutId, { [P]: true, [B]: true }, t + 1);
+      ids.push(w.workoutId);
+    }
+    const weeks = async (person: string) =>
+      (await repo.finishedWorkouts(db)).reverse().map((w) => w.participants.find((p) => p.personId === person)!.week);
+    await repo.setCounted(db, ids[0], P, false);
+    expect(await weeks(P)).toEqual([1, 1, 2]);
+    expect(await weeks(B)).toEqual([1, 2, 3]);
+    expect((await repo.dayCounts(db, P, (await repo.currentCycle(db)).id)).day1).toBe(2);
+    await repo.setCounted(db, ids[0], P, true);
+    expect(await weeks(P)).toEqual([1, 2, 3]);
+  });
+
+  test('a deleted body weight no longer counts', async () => {
+    const { db, P } = await seeded();
+    await repo.addBodyWeight(db, P, 80_000, 1);
+    await repo.addBodyWeight(db, P, 800_000, 2);
+    await repo.deleteBodyWeight(db, (await repo.bodyWeights(db, P))[0].id);
+    expect((await repo.bodyWeights(db, P)).map((w) => w.grams)).toEqual([80_000]);
+  });
 });

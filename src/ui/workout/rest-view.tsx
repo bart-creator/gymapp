@@ -1,50 +1,20 @@
 import { ScrollView, StyleSheet, View } from 'react-native';
-import Animated, { FadeOutUp } from 'react-native-reanimated';
 
-import type { Ghost, ItemView } from '../../db/repo';
-import { formatKg, parseKg } from '../../domain/format';
+import type { ItemView } from '../../db/repo';
+import { formatKg } from '../../domain/format';
 import { type Rest, restStatus } from '../../domain/rest';
-import type { Difficulty } from '../../domain/types';
+import type { SetKind } from '../../domain/types';
 import { BigButton, BottomBar, Button } from '../button';
 import { Clock } from '../clock';
 import { ExerciseArt } from '../exercise-art';
-import { Stepper } from '../stepper';
+import { targetReps } from '../format';
 import { color, personColor, space } from '../theme';
 import { Txt } from '../txt';
+import { type LoggedSet, type SetPatch, SetResult } from './set-result';
 import { TopRow } from './top-row';
-import { loadCaption } from './set-view';
 
 type Person = { id: string; name: string; slug: string };
-export type LoggedSet = {
-  id: string;
-  workoutItemId: string;
-  personId: string;
-  setIndex: number;
-  kind: 'warmup' | 'working';
-  loadG: number | null;
-  reps: number | null;
-  seconds: number | null;
-  difficulty: Difficulty | null;
-  /** Same set last time; disappears once matched or beaten. */
-  ghost?: Ghost | null;
-};
-
-export function ghostText(g: Ghost, loadType: string) {
-  const count = g.reps !== null ? `${g.reps}` : `${g.seconds} s`;
-  return g.loadG ? `${formatKg(g.loadG)} kg × ${count}` : `${count}${g.reps !== null ? ' powtórzeń' : ''}`;
-}
-
-/** Matched or beaten: at least the reps (or seconds) at the same or better load (less help when assisted). */
-export function ghostBeaten(s: LoggedSet, loadType: string) {
-  const g = s.ghost;
-  if (!g) return false;
-  const count = s.reps ?? s.seconds;
-  const target = g.reps ?? g.seconds;
-  if (count === null || target === null || count < target) return false;
-  if (g.loadG === null) return true;
-  if (s.loadG === null) return false;
-  return loadType === 'assisted' ? s.loadG <= g.loadG : s.loadG >= g.loadG;
-}
+export type NextSet = { view: ItemView; info: { kind: SetKind; setIndex: number }; totalLabel: string; loadG: number | null };
 
 /** How far the rest has gone, with a tick where "Możesz zaczynać" begins. Full bar = "Czas na serię". */
 function RestBar({ rest, now, tint }: { rest: Rest; now: number; tint: string }) {
@@ -59,35 +29,75 @@ function RestBar({ rest, now, tint }: { rest: Rest; now: number; tint: string })
   );
 }
 
-const STATUS = { resting: 'Odpoczywa', canStart: 'Możesz zaczynać', go: 'Czas na serię' } as const;
+const STATUS = { resting: 'Odpocznij jeszcze', canStart: 'Możesz zaczynać', go: 'Czas na serię' } as const;
 
-function Timer({ person, rest, now, big }: { person: Person; rest: Rest | null; now: number; big: boolean }) {
+/** Whose turn it is and whether to go: the one thing to read from two metres. */
+function Turn({ person, rest, now }: { person: Person; rest: Rest | null; now: number }) {
   const tint = personColor(person.slug);
   const st = rest ? restStatus(rest, now) : null;
-  const status = st ? STATUS[st.phase] : 'Gotowy';
+  const status = st ? STATUS[st.phase] : 'Twoja kolej';
+  const waiting = st !== null && st.phase !== 'go';
   return (
-    <View style={big ? styles.timerBig : styles.timerSmall} accessible accessibilityLabel={`${person.name}: ${status}`}>
-      <Txt variant={big ? 'display' : 'title'} color={tint}>
-        {person.name}
+    <View style={{ gap: space.s }}>
+      <View style={styles.turn}>
+        <View style={{ flexGrow: 1, flexShrink: 1 }} accessible accessibilityRole="header" accessibilityLabel={`${person.name}: ${status}`}>
+          <Txt variant="display" color={tint}>
+            {person.name}
+          </Txt>
+          <Txt variant={waiting ? 'title' : 'display'} color={st?.phase === 'resting' ? color.muted : color.chalk}>
+            {status}
+          </Txt>
+        </View>
+        {waiting ? <Clock ms={st.remainingMs} size={96} /> : null}
+      </View>
+      {waiting ? <RestBar rest={rest!} now={now} tint={tint} /> : null}
+    </View>
+  );
+}
+
+/** What the next set is, so the weight can be loaded during the rest. */
+function NextUp({ next, isNew }: { next: NextSet; isNew: boolean }) {
+  const { item, exercise } = next.view;
+  const set = next.info.kind === 'warmup' ? 'Seria rozgrzewkowa' : `Seria ${next.info.setIndex} z ${next.totalLabel}`;
+  const load = next.loadG ? `, ${exercise.loadType === 'assisted' ? 'wspomaganie ' : ''}${formatKg(next.loadG)} kg` : '';
+  return (
+    <View style={{ gap: space.xs }}>
+      <Txt variant="title">{exercise.name}</Txt>
+      <Txt>{`${set}: ${targetReps(item, next.info.kind)} ${exercise.measure === 'seconds' ? 'sekund' : 'powtórzeń'}${item.perSide ? ' na stronę' : ''}${load}`}</Txt>
+      {isNew ? (
+        <View style={{ paddingTop: space.s }}>
+          <ExerciseArt slug={exercise.slug} mediaUri={exercise.mediaUri} note={exercise.animationNote} maxWidth={240} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** The other person's rest, on one quiet line. */
+function OtherRest({ rest, now }: { rest: Rest | null; now: number }) {
+  const st = rest ? restStatus(rest, now) : null;
+  if (!st || st.phase === 'go') return null;
+  return (
+    <View style={styles.other}>
+      <Txt variant="label" color={color.muted}>
+        przerwa
       </Txt>
-      {st && st.phase !== 'go' ? <Clock ms={st.remainingMs} size={big ? 112 : 40} /> : null}
-      {big && rest ? <RestBar rest={rest} now={now} tint={tint} /> : null}
-      <Txt variant={big ? 'title' : 'label'} color={st?.phase === 'resting' || !st ? color.muted : color.chalk}>
-        {status}
-      </Txt>
+      <Clock ms={st.remainingMs} size={28} color={color.muted} />
     </View>
   );
 }
 
 export function RestView({
+  status,
   people,
   rests,
   now,
   next,
+  nextSet,
+  isNewExercise,
   last,
   lastSet,
   askExtra,
-  upcoming,
   line,
   onAnswerExtra,
   onEditSet,
@@ -95,134 +105,90 @@ export function RestView({
   onFinish,
   onMenu,
 }: {
+  /** "Ćwiczenie 2 z 7". */
+  status: string;
   people: Person[];
   rests: Record<string, Rest | null>;
   now: number;
   next: Person | null;
+  nextSet: NextSet | null;
+  /** The next set is a different exercise than the last one: show its drawing. */
+  isNewExercise: boolean;
   /** Exercise of the set just done, with the person who did it. */
   last: { view: ItemView; person: Person } | null;
   lastSet: LoggedSet | null;
-  askExtra: boolean;
-  /** Shown when the next set is a different exercise. */
-  upcoming: ItemView | null;
+  /** Who has not said yet whether they do an extra set; stays until answered. */
+  askExtra: Person[];
   /** A short line for this rest, if any are left (chapter 10). */
   line: string | null;
-  onAnswerExtra: (yes: boolean) => void;
-  onEditSet: (patch: Partial<Pick<LoggedSet, 'loadG' | 'reps' | 'seconds' | 'difficulty'>>) => void;
+  onAnswerExtra: (personId: string, yes: boolean) => void;
+  onEditSet: (patch: SetPatch) => void;
   onStart: () => void;
   onFinish: () => void;
   onMenu: () => void;
 }) {
-  const others = people.filter((p) => p.id !== next?.id);
-  const ex = last?.view.exercise;
-  const seconds = ex?.measure === 'seconds';
+  const result = last && lastSet && lastSet.personId === last.person.id ? { ...last, set: lastSet } : null;
+  // The other person's rest normally sits next to their result; without a result it gets its own line.
+  const others = people.filter((p) => p.id !== next?.id && p.id !== result?.person.id && rests[p.id]);
 
   return (
     <>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <TopRow onMenu={onMenu}>
-          {next ? <Timer person={next} rest={rests[next.id]} now={now} big /> : <Txt variant="display">Wszystko zrobione</Txt>}
-        </TopRow>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        <View style={{ gap: space.m }}>
+          <TopRow status={status} onMenu={onMenu} />
+          {next ? <Turn person={next} rest={rests[next.id]} now={now} /> : <Txt variant="display">Wszystko zrobione</Txt>}
+          {nextSet ? <NextUp next={nextSet} isNew={isNewExercise} /> : null}
+        </View>
         {others.map((p) => (
-          <Timer key={p.id} person={p} rest={rests[p.id]} now={now} big={false} />
+          <View key={p.id} style={styles.head}>
+            <Txt variant="title" color={personColor(p.slug)}>
+              {p.name}
+            </Txt>
+            <OtherRest rest={rests[p.id]} now={now} />
+          </View>
         ))}
+
+        {askExtra.map((p) => (
+          <View key={p.id} style={styles.section}>
+            <Txt variant="title">{`${p.name}, robisz trzecią?`}</Txt>
+            <View style={styles.choice}>
+              <Button flex label="Tak" tint={personColor(p.slug)} onPress={() => onAnswerExtra(p.id, true)} />
+              <Button flex label="Nie, wystarczy" onPress={() => onAnswerExtra(p.id, false)} />
+            </View>
+          </View>
+        ))}
+
+        {result ? (
+          <View style={styles.section}>
+            <View>
+              <View style={styles.head}>
+                <Txt variant="title" style={{ flexShrink: 1 }}>
+                  <Txt variant="title" color={personColor(result.person.slug)}>
+                    {result.person.name}
+                  </Txt>
+                  {result.set.kind === 'warmup' ? ': wynik rozgrzewki' : `: wynik serii ${result.set.setIndex}`}
+                </Txt>
+                {result.person.id !== next?.id ? <OtherRest rest={rests[result.person.id] ?? null} now={now} /> : null}
+              </View>
+              <Txt variant="caption" color={color.muted}>
+                {isNewExercise ? `${result.view.exercise.name}. Popraw, jeśli było inaczej. Zapisuje się samo.` : 'Popraw, jeśli było inaczej. Zapisuje się samo.'}
+              </Txt>
+            </View>
+            <SetResult lastSet={result.set} view={result.view} onEdit={onEditSet} />
+          </View>
+        ) : null}
+
         {line ? (
           <Txt variant="caption" color={color.faint}>
             {line}
           </Txt>
         ) : null}
-
-        {askExtra && last ? (
-          <View style={styles.section}>
-            <Txt variant="title">{`${last.person.name}, robisz trzecią?`}</Txt>
-            <View style={styles.choice}>
-              <Button flex label="Tak" tint={personColor(last.person.slug)} onPress={() => onAnswerExtra(true)} />
-              <Button flex label="Nie, wystarczy" onPress={() => onAnswerExtra(false)} />
-            </View>
-          </View>
-        ) : null}
-
-        {last && lastSet && lastSet.personId === last.person.id ? (
-          <View style={styles.section}>
-            <Txt variant="title">
-              <Txt variant="title" color={personColor(last.person.slug)}>
-                {last.person.name}
-              </Txt>
-              {lastSet.kind === 'warmup' ? ', rozgrzewka' : `, seria ${lastSet.setIndex}`}
-            </Txt>
-            <Txt variant="caption" color={color.muted}>
-              {ex!.name}
-            </Txt>
-            {lastSet.ghost && !ghostBeaten(lastSet, ex!.loadType) ? (
-              <Animated.View exiting={FadeOutUp.duration(450)}>
-                <Txt variant="label" color={color.faint}>{`Duch z zeszłego razu: ${ghostText(lastSet.ghost, ex!.loadType)}`}</Txt>
-              </Animated.View>
-            ) : null}
-            {ex!.loadType !== 'band' ? (
-              <Stepper
-                label={ex!.loadType === 'assisted' ? 'Wspomaganie' : ex!.loadType === 'bodyweight' ? 'Dodatkowy ciężar' : 'Ciężar'}
-                caption={[loadCaption[ex!.loadType], last.view.item.perSide ? 'na stronę: przy różnicy wpisz słabszą' : null].filter(Boolean).join('. ')}
-                unit="kg"
-                value={lastSet.loadG}
-                step={ex!.stepG ?? 2500}
-                format={formatKg}
-                parse={parseKg}
-                onChange={(loadG) => onEditSet({ loadG })}
-              />
-            ) : null}
-            <Stepper
-              label={seconds ? 'Sekundy' : 'Powtórzenia'}
-              value={seconds ? lastSet.seconds : lastSet.reps}
-              step={1}
-              format={String}
-              parse={(t) => (/^\d+$/.test(t.trim()) ? Number(t) : null)}
-              onChange={(v) => onEditSet(seconds ? { seconds: v } : { reps: v })}
-            />
-            <View style={{ gap: space.xs }}>
-              <Txt variant="label" color={color.muted}>
-                Jak było
-              </Txt>
-              <View style={styles.choice}>
-                {(
-                  [
-                    ['easy', 'Lekko'],
-                    ['right', 'W sam raz'],
-                    ['hard', 'Ciężko'],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Button
-                    key={value}
-                    flex
-                    label={label}
-                    selected={lastSet.difficulty === value}
-                    onPress={() => onEditSet({ difficulty: lastSet.difficulty === value ? null : value })}
-                  />
-                ))}
-              </View>
-            </View>
-            {lastSet.loadG === null || (seconds ? lastSet.seconds : lastSet.reps) === null ? (
-              <Txt variant="caption" color={color.faint}>
-                Puste pola możesz uzupełnić później. Do tego czasu ta seria nie wchodzi do statystyk.
-              </Txt>
-            ) : null}
-          </View>
-        ) : null}
-
-        {upcoming ? (
-          <View style={styles.section}>
-            <Txt variant="label" color={color.muted}>
-              {last ? 'Następne ćwiczenie' : 'Pierwsze ćwiczenie'}
-            </Txt>
-            <Txt variant="title">{upcoming.exercise.name}</Txt>
-            <ExerciseArt slug={upcoming.exercise.slug} mediaUri={upcoming.exercise.mediaUri} note={upcoming.exercise.animationNote} maxWidth={320} />
-          </View>
-        ) : null}
       </ScrollView>
       <BottomBar>
         {next ? (
-          <BigButton label="Zaczynam" tint={personColor(next.slug)} onPress={onStart} />
+          <BigButton label="Zaczynam" hint={`${next.name}, dotknij tuż przed serią`} tint={personColor(next.slug)} onPress={onStart} />
         ) : (
-          <BigButton label="Zakończ trening" onPress={onFinish} />
+          <BigButton label="Zakończ trening" hint="Zobaczysz podsumowanie" onPress={onFinish} />
         )}
       </BottomBar>
     </>
@@ -230,12 +196,14 @@ export function RestView({
 }
 
 const styles = StyleSheet.create({
-  content: { padding: space.l, gap: space.xl, paddingBottom: space.xxl },
-  timerBig: { gap: space.xs },
+  content: { padding: space.l, paddingTop: 0, gap: space.xl, paddingBottom: space.xxl },
+  // Wraps with large system text: the clock then goes under the name.
+  turn: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: space.m },
   bar: { height: 6, borderRadius: 3, backgroundColor: color.line, overflow: 'visible', marginVertical: space.xs },
   barFill: { height: 6, borderRadius: 3 },
   barTick: { position: 'absolute', top: -4, width: 2, height: 14, backgroundColor: color.chalk },
-  timerSmall: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: space.l },
+  head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: space.m },
+  other: { flexDirection: 'row', alignItems: 'center', gap: space.s },
   section: { gap: space.m, paddingTop: space.l, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
   choice: { flexDirection: 'row', gap: space.s },
 });

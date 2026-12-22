@@ -32,11 +32,13 @@ const range = (a: number | null, b: number) => (a === null || a === b ? `${b}` :
 /** One person's sheet laid out like the coach's: Day 1 and Day 2 one under the other, a week per column, a legend. */
 export function coachSheet(plan: Record<1 | 2, CoachRow[]>, sets: CoachSet[]): (string | number)[][] {
   const rows: (string | number)[][] = [];
-  const header = ['Lp.', 'Nazwa ćwiczenia', 'Serie rozgrzewkowe', 'Serie prawidłowe', 'Przerwy między seriami', ...ROMAN.map((r) => `Tydz ${r}`)];
+  // Someone waiting for the other to finish the cycle can go past week VIII; those workouts get their own columns.
+  const weeks = Array.from({ length: Math.max(ROMAN.length, ...sets.map((s) => s.week)) }, (_, i) => ROMAN[i] ?? String(i + 1));
+  const header = ['Lp.', 'Nazwa ćwiczenia', 'Serie rozgrzewkowe', 'Serie prawidłowe', 'Przerwy między seriami', ...weeks.map((r) => `Tydz ${r}`)];
   for (const day of [1, 2] as const) {
     rows.push([`Dzień ${day}`], header);
     for (const r of plan[day]) {
-      const cells = ROMAN.map((_, i) => {
+      const cells = weeks.map((_, i) => {
         const done = sets.filter((s) => s.day === day && s.week === i + 1 && s.exerciseId === r.exerciseId);
         if (r.checkOnly) return done.length ? '✓' : '';
         return done

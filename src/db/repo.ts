@@ -3,7 +3,7 @@ import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { randomUUID } from 'expo-crypto';
 
 import type { Day, Difficulty, LoadType, Measure, SetKind, WorkoutItem } from '../domain/types';
-import { type StatSet, exerciseScores, lowerIsBetter, overallProgressPct, progressSeries, recordWorkouts } from '../domain/stats';
+import { type StatSet, exerciseScores, lowerIsBetter, overallProgressPct, progressSeries, recordWorkouts, setMissing } from '../domain/stats';
 import { tonnageG } from '../domain/fun';
 import { countDays, weekForDay } from '../domain/weeks';
 import { type WorkoutState, createWorkout } from '../domain/workout';
@@ -56,6 +56,28 @@ export async function getPeople(db: DB) {
 export async function currentCycle(db: DB) {
   const [c] = await db.select().from(schema.cycles).where(isNull(schema.cycles.endedAt)).orderBy(asc(schema.cycles.number)).limit(1);
   return c;
+}
+
+/**
+ * Ends the cycle and opens the next one; the plan and history stay. The new id is derived from the old one,
+ * so two phones that both do this offline end up with the same cycle.
+ */
+export async function startNextCycle(db: DB, now = Date.now()) {
+  if (await activeWorkout(db)) throw new Error('a workout is in progress');
+  const cur = await currentCycle(db);
+  const number = cur.number + 1;
+  await db.update(schema.cycles).set({ endedAt: now, clientUpdatedAt: now }).where(eq(schema.cycles.id, cur.id));
+  await db.insert(schema.cycles).values({ id: `${cur.id.split(':')[0]}:${number}`, clientUpdatedAt: now, number, startedAt: now });
+}
+
+/** One person's cycle in short: how many workouts set a record, and the strength change within the cycle. */
+export async function cycleSummary(db: DB, personId: string, cycleId: string) {
+  const { perExercise } = await personHistory(db, personId);
+  const inCycle = new Set((await db.select({ id: schema.workouts.id }).from(schema.workouts).where(eq(schema.workouts.cycleId, cycleId))).map((w) => w.id));
+  return {
+    records: perExercise.reduce((n, e) => n + recordWorkouts(e.metric, e.scores).filter((id) => inCycle.has(id)).length, 0),
+    progressPct: overallProgressPct(perExercise.map((e) => ({ metric: e.metric, scores: e.scores.filter((s) => inCycle.has(s.workoutId)) }))),
+  };
 }
 
 /** Counted workouts per day for one person in a cycle. */
@@ -183,12 +205,12 @@ export async function setsForWorkout(db: DB, workoutId: string) {
     .then((rows) => rows.map((r) => r.set));
 }
 
-/** Ends the workout; `counted` says per person whether it counts towards their week. */
-export async function finishWorkout(db: DB, workoutId: string, counted: Record<string, boolean>, now = Date.now()) {
+/** Ends the workout; `counted` says per person whether it counts towards their week, `endedAt` who left earlier and when. */
+export async function finishWorkout(db: DB, workoutId: string, counted: Record<string, boolean>, now = Date.now(), endedAt: Record<string, number> = {}) {
   for (const [personId, c] of Object.entries(counted)) {
     await db
       .update(schema.workoutParticipants)
-      .set({ counted: c, finishedAt: now, clientUpdatedAt: now })
+      .set({ counted: c, finishedAt: endedAt[personId] ?? now, clientUpdatedAt: now })
       .where(and(eq(schema.workoutParticipants.workoutId, workoutId), eq(schema.workoutParticipants.personId, personId)));
   }
   await db.update(schema.workouts).set({ finishedAt: now, stateJson: null, clientUpdatedAt: now }).where(eq(schema.workouts.id, workoutId));
@@ -212,8 +234,8 @@ export type Ghost = {
 };
 
 /**
- * Pre-filled values for the next set (chapter 6.5): weight from the previous set of this exercise today,
- * otherwise from the same set last time; reps from the same set last time.
+ * Pre-filled values for the next set (chapter 6.5): weight from the previous set of the same kind today (a light
+ * warm-up says nothing about the working weight), otherwise from the same set last time; reps or seconds from that set.
  */
 export async function prefillSet(
   db: DB,
@@ -224,7 +246,7 @@ export async function prefillSet(
     kind: SetKind;
     setIndex: number;
   },
-): Promise<{ loadG: number | null; reps: number | null; ghost: Ghost | null }> {
+): Promise<Ghost & { ghost: Ghost | null }> {
   const base = and(
     eq(schema.workoutItems.exerciseId, q.exerciseId),
     eq(schema.setLogs.personId, q.personId),
@@ -236,7 +258,7 @@ export async function prefillSet(
     .innerJoin(schema.workoutItems, eq(schema.workoutItems.id, schema.setLogs.workoutItemId));
 
   const [today] = await fromSets
-    .where(and(base, eq(schema.workoutItems.workoutId, q.workoutId), isNotNull(schema.setLogs.loadG)))
+    .where(and(base, eq(schema.workoutItems.workoutId, q.workoutId), eq(schema.setLogs.kind, q.kind), isNotNull(schema.setLogs.loadG)))
     .orderBy(desc(schema.setLogs.completedAt))
     .limit(1);
   const [lastTime] = await fromSets
@@ -254,6 +276,7 @@ export async function prefillSet(
   return {
     loadG: today?.set.loadG ?? last?.loadG ?? null,
     reps: last?.reps ?? null,
+    seconds: last?.seconds ?? null,
     ghost,
   };
 }
@@ -331,6 +354,7 @@ export async function workoutSummary(db: DB, workoutId: string) {
   const [workout] = await db.select().from(schema.workouts).where(eq(schema.workouts.id, workoutId));
   const participants = await db.select().from(schema.workoutParticipants).where(eq(schema.workoutParticipants.workoutId, workoutId));
   const sets = await setsForWorkout(db, workoutId);
+  const view = await workoutView(db, workoutId);
   const out = [];
   for (const p of participants) {
     const { perExercise } = await personHistory(db, p.personId);
@@ -353,7 +377,7 @@ export async function workoutSummary(db: DB, workoutId: string) {
       records,
       improved,
       hadHistory,
-      emptySets: sets.filter((x) => x.personId === p.personId && x.kind === 'working' && x.reps === null && x.seconds === null).length,
+      emptySets: sets.filter((x) => x.personId === p.personId && x.kind === 'working' && setMissing(view[x.workoutItemId].exercise.loadType, x)).length,
     });
   }
   return out;
@@ -383,7 +407,7 @@ export async function planItem(db: DB, id: string): Promise<PlanRow | null> {
 export type PlanPatch = Partial<
   Pick<
     typeof schema.planItems.$inferInsert,
-    'warmupSets' | 'minSets' | 'maxSets' | 'repsMin' | 'repsMax' | 'restMinS' | 'restMaxS' | 'perSide'
+    'warmupSets' | 'warmupReps' | 'minSets' | 'maxSets' | 'repsMin' | 'repsMax' | 'restMinS' | 'restMaxS' | 'perSide'
   >
 >;
 
@@ -558,6 +582,41 @@ export async function bodyWeights(db: DB, personId: string) {
 
 export async function addBodyWeight(db: DB, personId: string, grams: number, now = Date.now()) {
   await db.insert(schema.bodyWeights).values({ ...stamp(now), personId, grams, measuredAt: now });
+}
+
+/** Soft delete, so the removal syncs. */
+export async function deleteBodyWeight(db: DB, id: string, now = Date.now()) {
+  await db.update(schema.bodyWeights).set({ deletedAt: now, clientUpdatedAt: now }).where(eq(schema.bodyWeights.id, id));
+}
+
+/** Corrects whether a finished workout counts, and renumbers that person's weeks for the same day of the cycle. */
+export async function setCounted(db: DB, workoutId: string, personId: string, counted: boolean, now = Date.now()) {
+  const [w] = await db.select().from(schema.workouts).where(eq(schema.workouts.id, workoutId));
+  await db
+    .update(schema.workoutParticipants)
+    .set({ counted, clientUpdatedAt: now })
+    .where(and(eq(schema.workoutParticipants.workoutId, workoutId), eq(schema.workoutParticipants.personId, personId)));
+  const rows = await db
+    .select({ part: schema.workoutParticipants })
+    .from(schema.workoutParticipants)
+    .innerJoin(schema.workouts, eq(schema.workouts.id, schema.workoutParticipants.workoutId))
+    .where(
+      and(
+        eq(schema.workoutParticipants.personId, personId),
+        eq(schema.workouts.cycleId, w.cycleId),
+        eq(schema.workouts.day, w.day),
+        isNull(schema.workouts.deletedAt),
+        isNull(schema.workoutParticipants.deletedAt),
+      ),
+    )
+    .orderBy(asc(schema.workouts.startedAt));
+  let week = 1;
+  for (const { part } of rows) {
+    if (part.week !== week) {
+      await db.update(schema.workoutParticipants).set({ week, clientUpdatedAt: now }).where(eq(schema.workoutParticipants.id, part.id));
+    }
+    if (part.counted) week++;
+  }
 }
 
 // ---- Phase 6: coach export ----

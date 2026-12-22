@@ -18,7 +18,7 @@ function duration(ms: number) {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-const sets = (n: number) => (n === 1 ? '1 pusta seria' : n < 5 ? `${n} puste serie` : `${n} pustych serii`);
+const sets = (n: number) => (n === 1 ? '1 seria' : n < 5 ? `${n} serie` : `${n} serii`);
 
 function Line({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -74,7 +74,7 @@ export default function Summary() {
               <Line label="Rekordy">Pierwszy trening z wynikami. Od następnego jest się z czym porównać.</Line>
             )}
             {r.emptySets > 0 ? (
-              <Line label="Do uzupełnienia">{`${sets(r.emptySets)} bez powtórzeń. Uzupełnisz je w zakładce Postęp, w historii treningów.`}</Line>
+              <Line label="Do uzupełnienia">{`${sets(r.emptySets)} bez powtórzeń albo ciężaru. Uzupełnisz je w zakładce Postęp, w historii treningów.`}</Line>
             ) : null}
           </View>
         ))}

@@ -41,10 +41,12 @@ export function syncSafely(): Promise<void> {
       if (!supabase) return set({ state: 'off', lastAt });
       if (!household) return set({ state: 'unpaired', lastAt, pending: await pendingCount(localSql) });
       set({ state: 'syncing' });
-      await uploadPendingMedia(household);
+      // A film that will not upload must not hold back the workouts; it is reported after they are safe.
+      const mediaError = await uploadPendingMedia(household).then(() => null, (e: Error) => e);
       await syncNow(localSql, supabaseRemote);
       const now = Date.now();
       await setMeta(localSql, 'last_sync_at', String(now));
+      if (mediaError) throw mediaError;
       set({ state: 'idle', lastAt: now, pending: await pendingCount(localSql), error: null });
     } catch (e) {
       // A paused free project, no signal or a timeout all look the same: wait calmly, retry later.

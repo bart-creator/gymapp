@@ -3,10 +3,12 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { db } from '@/db/client';
+import { db, inTransaction } from '@/db/client';
 import * as repo from '@/db/repo';
 import { formatKg, parseKg } from '@/domain/format';
+import { setMissing } from '@/domain/stats';
 import type { Difficulty } from '@/domain/types';
+import { syncSafely } from '@/sync/run';
 import { BigButton, BottomBar, Button } from '@/ui/button';
 import { formatSet, longDate } from '@/ui/format';
 import { Stepper } from '@/ui/stepper';
@@ -19,6 +21,7 @@ type Loaded = {
   day: number;
   startedAt: number;
   people: Person[];
+  counted: Record<string, boolean>;
   sets: SetRow[];
   view: Record<string, repo.ItemView>;
 };
@@ -116,6 +119,7 @@ export default function WorkoutHistory() {
         day: w.day,
         startedAt: w.startedAt,
         people: all.filter((p) => w.participants.some((x) => x.personId === p.id)),
+        counted: Object.fromEntries(w.participants.map((x) => [x.personId, x.counted])),
         sets: await repo.setsForWorkout(db, id),
         view: await repo.workoutView(db, id),
       });
@@ -130,6 +134,16 @@ export default function WorkoutHistory() {
     );
   }
   if (!data) return null;
+
+  const toggleCounted = async (personId: string) => {
+    try {
+      await inTransaction(() => repo.setCounted(db, id, personId, !data.counted[personId]));
+      setVersion((v) => v + 1);
+      syncSafely();
+    } catch (e) {
+      setError(e as Error);
+    }
+  };
 
   // Exercises in the order they were done.
   const itemIds = [...new Set(data.sets.map((s) => s.workoutItemId))];
@@ -148,6 +162,15 @@ export default function WorkoutHistory() {
             <Txt variant="title" color={personColor(p.slug)}>
               {p.name}
             </Txt>
+            <View style={{ gap: space.xs }}>
+              <Button
+                label={data.counted[p.id] ? 'Zaliczony: zmień na niezaliczony' : 'Niezaliczony: zmień na zaliczony'}
+                onPress={() => toggleCounted(p.id)}
+              />
+              <Txt variant="caption" color={color.faint}>
+                Zmiana poprawia karnet i numery tygodni.
+              </Txt>
+            </View>
             {itemIds.map((itemId) => {
               const sets = data.sets.filter((s) => s.workoutItemId === itemId && s.personId === p.id);
               if (!sets.length) return null;
@@ -160,16 +183,18 @@ export default function WorkoutHistory() {
                   <View style={styles.sets}>
                     {sets.map((s) => {
                       const empty = s.reps === null && s.seconds === null;
+                      const missing = s.kind === 'working' && setMissing(v.exercise.loadType, s);
+                      const text = `${formatSet(s, v.exercise.loadType)}${missing ? ', brak kg' : ''}`;
                       return (
                         <Pressable
                           key={s.id}
                           accessibilityRole="button"
-                          accessibilityLabel={`${s.kind === 'warmup' ? 'Rozgrzewka' : `Seria ${s.setIndex}`}: ${empty ? 'pusta, uzupełnij' : formatSet(s, v.exercise.loadType)}`}
+                          accessibilityLabel={`${s.kind === 'warmup' ? 'Rozgrzewka' : `Seria ${s.setIndex}`}: ${empty ? 'pusta, uzupełnij' : text}`}
                           onPress={() => setEditing(s)}
-                          style={[styles.set, empty && styles.empty]}
+                          style={[styles.set, (empty || missing) && styles.empty]}
                         >
                           <Txt variant="label" color={s.kind === 'warmup' ? color.muted : color.chalk}>
-                            {empty ? 'Uzupełnij' : formatSet(s, v.exercise.loadType)}
+                            {empty ? 'Uzupełnij' : text}
                           </Txt>
                         </Pressable>
                       );
