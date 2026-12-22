@@ -75,3 +75,19 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Tonaż:** sztanga liczona z gryfem, wyciąg z liczby ze stosu, hantle jako waga jednego hantla, każde razy powtórzenia. Ćwiczenia z masą ciała i wspomaganiem się nie liczą. Rozgrzewkowe serie z ciężarem się liczą. Porównanie wybiera obiekt, który mieści się 2–30 razy, różny dla różnych treningów. 19 obiektów ma wagi ze źródłami podanymi w `fun-objects.ts`. Obiekty bez źródła (skrzynka piwa, butla gazowa, lodówka, autobus) odpadły.
 - **Teksty na przerwach:** 30 linijek, każda najwyżej raz na trening. Po wyczerpaniu kolejne przerwy są bez tekstu.
 - **Konfetti przy rekordzie** odpala raz na ćwiczenie i osobę w treningu, gdy wpisana seria robocza bije wszystkie wcześniejsze wyniki. Remis i pierwszy raz się nie liczą.
+
+## Faza 5 (przygotowanie bez projektu Supabase)
+
+- **Schemat serwera:** `supabase/migrations/20261222000000_init.sql`. Te same nazwy kolumn co w telefonie. Bez `state_json`, bo trwający trening nie wychodzi z telefonu. `server_rev` nadaje trigger z jednej sekwencji. Przy konflikcie ten sam trigger odrzuca zapis ze starszym `client_updated_at`, więc ponowiona wysyłka niczego nie zmienia. Usuwanie jest tylko miękkie (`deleted_at`) i nie ma polityki DELETE.
+- **RLS:** każda tabela jest dostępna tylko dla członków gospodarstwa (`is_member`). Tabele kodów i prób parowania nie mają żadnych polityk, korzystają z nich wyłącznie funkcje `security definer`.
+- **Parowanie:** kod ma 8 znaków bez łatwych do pomylenia (0/O, 1/I/L), jest ważny 10 minut i działa raz. Wolno 10 nieudanych prób na godzinę na konto. Zły kod zwraca `null` zamiast błędu, bo błąd wycofałby zapisaną próbę i limit by nie działał. Ten błąd wykrył test.
+- **Storage:** prywatny bucket `exercise-media` z limitem 20 MB, ścieżki `<household>/<plik>`, dostęp tylko dla członków. W bazie zapisywane jest `storage:<ścieżka>`, a drugi telefon pobiera plik raz i trzyma go lokalnie.
+- **Testy serwera na PGlite** (Postgres w WebAssembly) z zaślepkami `auth.uid()` i `storage`, bo Docker nie był uruchomiony. PGlite wymaga flagi `--experimental-vm-modules`, dlatego `npm test` uruchamia Jesta przez `node`.
+- **Kolejka wysyłki:** lokalne triggery SQLite czyszczą `server_rev` przy każdej zmianie wiersza, więc „brudny” wiersz to `server_rev IS NULL`. Wiersze trwającego treningu wypadają z kolejki, dopóki nie ma `finished_at`. Po potwierdzeniu serwera wiersz dostaje jego `server_rev` (albo 0, gdy serwer miał nowszą wersję, którą sprowadzi pobieranie).
+- **Drugi telefon przy parowaniu przejmuje dane gospodarstwa w miejsce własnych danych startowych.** Najpierw wszystko się pobiera, potem w jednej transakcji następuje podmiana. Wymaga to braku trwającego treningu, a apka ostrzega i sugeruje kopię.
+- **Nazwy kolumn z odebranych wierszy przechodzą przez białą listę** z `PRAGMA table_info`. Dotyczy to zarówno serwera, jak i kopii JSON z pliku.
+- **Kopia JSON** obejmuje wszystkie synchronizowane tabele. Przy wczytaniu dane telefonu są zastępowane, a wiersze oznaczane jako niewysłane, żeby trafiły do gospodarstwa.
+- **Sesja Supabase:** `localStorage` z `expo-sqlite`, odświeżanie tokenu tylko przy aktywnej apce, logowanie anonimowe. Konfiguracja przez `EXPO_PUBLIC_SUPABASE_URL` i `EXPO_PUBLIC_SUPABASE_KEY` w `.env.local`. Bez nich synchronizacja jest wyłączona, a apka działa normalnie.
+- **Synchronizacja uruchamia się** przy otwarciu apki, po powrocie apki na ekran, po odzyskaniu sieci (`expo-network`), po zakończeniu treningu i ręcznie. Przy błędzie pokazuje spokojne „Synchronizacja czeka”.
+- **Domyślny profil telefonu** (Razem, Przemek albo Bartek) jest zapisany lokalnie w `sync_meta` i nie jest synchronizowany.
+- **Do zrobienia po otrzymaniu kluczy:** uruchomić migrację w projekcie, sprawdzić logowanie anonimowe, parowanie i RLS na żywym projekcie na dwóch telefonach.

@@ -10,12 +10,14 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
+import { addNetworkStateListener } from 'expo-network';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { db, expoDb } from '@/db/client';
 import migrations from '@/db/migrations/migrations';
 import { seed } from '@/db/repo';
+import { syncSafely } from '@/sync/run';
 import { color, space } from '@/ui/theme';
 import { Txt } from '@/ui/txt';
 
@@ -47,6 +49,18 @@ export default function RootLayout() {
   useEffect(() => {
     if (ready || error) SplashScreen.hideAsync();
   }, [ready, error]);
+
+  // Sync on open, when the app comes back, and when the network returns (chapter 13). Never blocks the UI.
+  useEffect(() => {
+    if (!ready) return;
+    syncSafely();
+    const app = AppState.addEventListener('change', (s) => s === 'active' && syncSafely());
+    const net = addNetworkStateListener((n) => n.isInternetReachable && syncSafely());
+    return () => {
+      app.remove();
+      net.remove();
+    };
+  }, [ready]);
 
   if (error) {
     return (

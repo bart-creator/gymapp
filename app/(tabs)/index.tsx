@@ -1,10 +1,12 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db } from '@/db/client';
 import * as repo from '@/db/repo';
+import { getMeta } from '@/sync/engine';
+import { localSql } from '@/sync/local';
 import type { Day } from '@/domain/types';
 import { type DayCounts, currentWeek, nextDay, nextDayTogether, weekForDay } from '@/domain/weeks';
 import { BigButton, BottomBar, Button } from '@/ui/button';
@@ -29,6 +31,7 @@ export default function Today() {
   const [dayOverride, setDayOverride] = useState<Day | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const defaultApplied = useRef(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -40,6 +43,11 @@ export default function Today() {
         for (const p of people) {
           counts[p.id] = await repo.dayCounts(db, p.id, cycle.id);
           summaries[p.id] = await repo.personSummary(db, p.id);
+        }
+        if (!defaultApplied.current) {
+          defaultApplied.current = true;
+          const d = await getMeta(localSql, 'default_who');
+          if (d && (d === 'together' || people.some((p) => p.id === d))) setWho(d);
         }
         setData({ people, counts, summaries, active: (await repo.activeWorkout(db)) !== null });
       })().catch(setError);

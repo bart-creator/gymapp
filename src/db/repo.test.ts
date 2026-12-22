@@ -1,40 +1,15 @@
 /** @jest-environment node */
-import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-
 import { eq } from 'drizzle-orm';
-import { drizzle } from 'drizzle-orm/sqlite-proxy';
 
 import { nextUp, reduce, setInfo } from '../domain/workout';
 import { coachSheet } from '../export/coach';
 import * as repo from './repo';
 import * as schema from './schema';
+import { testDb as makeTestDb } from './test-db';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID() }));
 
-/** Real SQLite (Node's built-in) behind the same Drizzle schema and the app's own migrations. */
-function testDb(): repo.DB {
-  const sqlite = new DatabaseSync(':memory:');
-  const dir = join(__dirname, 'migrations');
-  for (const f of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
-    for (const stmt of readFileSync(join(dir, f), 'utf8').split('--> statement-breakpoint')) sqlite.exec(stmt);
-  }
-  const db = drizzle(
-    async (sql, params, method) => {
-      const stmt = sqlite.prepare(sql);
-      if (method === 'run') {
-        stmt.run(...params);
-        return { rows: [] };
-      }
-      stmt.setReturnArrays(true);
-      const rows = stmt.all(...params) as unknown[];
-      return { rows: method === 'get' ? (rows[0] as unknown[]) : rows } as { rows: unknown[] };
-    },
-    { schema },
-  );
-  return db as unknown as repo.DB;
-}
+const testDb = () => makeTestDb().db;
 
 async function seeded() {
   const db = testDb();

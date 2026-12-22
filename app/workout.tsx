@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { db, inTransaction } from '@/db/client';
 import * as repo from '@/db/repo';
 import { seedOf } from '@/domain/fun';
+import { syncSafely } from '@/sync/run';
 import { restLine } from '@/domain/rest-lines';
 import { type WorkoutEvent, type WorkoutState, currentItem, needsExtraAnswer, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
 import { Confetti } from '@/ui/confetti';
@@ -196,6 +197,7 @@ export default function Workout() {
         await repo.finishWorkout(db, w.id, counted);
       });
       await syncRestNotifications(null, who);
+      syncSafely(); // the finished workout goes to the queue now (chapter 13)
       router.replace({ pathname: '/summary', params: { id: w.id } });
     } finally {
       busy.current = false;

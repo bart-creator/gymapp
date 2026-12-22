@@ -31,7 +31,9 @@ export async function testServer() {
   delete g.window;
   let db: PGlite;
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- must load after `window` is hidden
     const { PGlite: Pg } = require('@electric-sql/pglite') as typeof import('@electric-sql/pglite');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- same as above
     const { pgcrypto } = require('@electric-sql/pglite/contrib/pgcrypto') as typeof import('@electric-sql/pglite/contrib/pgcrypto');
     db = new Pg({ extensions: { pgcrypto } });
     await db.waitReady;

@@ -111,3 +111,9 @@ export const exerciseNotes = sqliteTable('exercise_notes', {
   personId: text('person_id').notNull(),
   text: text('text').notNull(),
 });
+
+/** Local-only sync bookkeeping: household id and the last pulled server_rev per table. Never synced. */
+export const syncMeta = sqliteTable('sync_meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});

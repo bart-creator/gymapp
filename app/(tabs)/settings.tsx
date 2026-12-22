@@ -7,6 +7,10 @@ import { db } from '@/db/client';
 import * as repo from '@/db/repo';
 import { formatKg, parseKg } from '@/domain/format';
 import { shareCoachExport } from '@/export/share';
+import { getMeta, setMeta } from '@/sync/engine';
+import { localSql } from '@/sync/local';
+import { BackupSection } from '@/ui/settings/backup-section';
+import { SyncSection } from '@/ui/settings/sync-section';
 import { Button } from '@/ui/button';
 import { shortDate } from '@/ui/format';
 import { Stepper } from '@/ui/stepper';
@@ -29,6 +33,28 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 /** Body weight is optional; it only lets assisted exercises count as estimated max. */
+/** Who the Dziś screen starts with on this phone. Switching people needs no password. */
+function DefaultProfile({ people }: { people: Person[] }) {
+  const [value, setValue] = useState('together');
+  useFocusEffect(
+    useCallback(() => {
+      getMeta(localSql, 'default_who').then((v) => setValue(v ?? 'together'));
+    }, []),
+  );
+  const choose = (v: string) => {
+    setValue(v);
+    setMeta(localSql, 'default_who', v);
+  };
+  return (
+    <View style={{ flexDirection: 'row', gap: space.s }}>
+      <Button flex label="Razem" selected={value === 'together'} onPress={() => choose('together')} />
+      {people.map((p) => (
+        <Button key={p.id} flex label={p.name} tint={personColor(p.slug)} selected={value === p.id} onPress={() => choose(p.id)} />
+      ))}
+    </View>
+  );
+}
+
 /** The coach's .xlsx: a sheet per person, laid out like the coach's own sheet. Current cycle by default. */
 function CoachExport() {
   const [cycles, setCycles] = useState<Cycle[]>([]);
@@ -144,8 +170,22 @@ export default function Settings() {
           <CoachExport />
         </Section>
 
-        <Section title="Jeszcze nie działa">
-          <Txt color={color.muted}>Parowanie telefonów, stan synchronizacji i kopia zapasowa pojawią się w kolejnych wersjach.</Txt>
+        <Section title="Synchronizacja">
+          <SyncSection />
+        </Section>
+
+        <Section title="Ten telefon">
+          <Txt variant="caption" color={color.muted}>
+            Kto jest wybrany na ekranie Dziś po otwarciu apki.
+          </Txt>
+          <DefaultProfile people={people} />
+        </Section>
+
+        <Section title="Kopia zapasowa">
+          <Txt variant="caption" color={color.muted}>
+            Plik ze wszystkimi treningami, na wypadek utraty obu telefonów. Zapisz go na przykład na iCloud Drive.
+          </Txt>
+          <BackupSection />
         </Section>
 
         <Section title="Źródło animacji">
