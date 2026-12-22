@@ -1,7 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db } from '@/db/client';
@@ -44,9 +45,11 @@ export default function Wheel() {
   const spin = () => {
     if (spinning || winner || people.length < 2) return;
     const result = pickStarter(Math.random);
+    // Resolved here, on the JS thread: the finish callback runs on the UI thread and may only hand over plain values.
+    const starter = bySlug(result);
     setSpinning(true);
     rotation.value = withTiming(targetAngle(result), { duration: reduce ? 600 : 4200, easing: Easing.out(Easing.cubic) }, (done) => {
-      if (done) runOnJS(setWinner)(bySlug(result));
+      if (done) scheduleOnRN(setWinner, starter);
     });
   };
 
