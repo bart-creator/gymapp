@@ -1,6 +1,7 @@
 import { ScrollView, StyleSheet, View } from 'react-native';
+import Animated, { FadeOutUp } from 'react-native-reanimated';
 
-import type { ItemView } from '../../db/repo';
+import type { Ghost, ItemView } from '../../db/repo';
 import { formatKg, parseKg } from '../../domain/format';
 import { type Rest, restStatus } from '../../domain/rest';
 import type { Difficulty } from '../../domain/types';
@@ -14,7 +15,36 @@ import { TopRow } from './top-row';
 import { loadCaption } from './set-view';
 
 type Person = { id: string; name: string; slug: string };
-export type LoggedSet = { id: string; personId: string; setIndex: number; kind: 'warmup' | 'working'; loadG: number | null; reps: number | null; seconds: number | null; difficulty: Difficulty | null };
+export type LoggedSet = {
+  id: string;
+  workoutItemId: string;
+  personId: string;
+  setIndex: number;
+  kind: 'warmup' | 'working';
+  loadG: number | null;
+  reps: number | null;
+  seconds: number | null;
+  difficulty: Difficulty | null;
+  /** Same set last time; disappears once matched or beaten. */
+  ghost?: Ghost | null;
+};
+
+export function ghostText(g: Ghost, loadType: string) {
+  const count = g.reps !== null ? `${g.reps}` : `${g.seconds} s`;
+  return g.loadG ? `${formatKg(g.loadG)} kg × ${count}` : `${count}${g.reps !== null ? ' powtórzeń' : ''}`;
+}
+
+/** Matched or beaten: at least the reps (or seconds) at the same or better load (less help when assisted). */
+export function ghostBeaten(s: LoggedSet, loadType: string) {
+  const g = s.ghost;
+  if (!g) return false;
+  const count = s.reps ?? s.seconds;
+  const target = g.reps ?? g.seconds;
+  if (count === null || target === null || count < target) return false;
+  if (g.loadG === null) return true;
+  if (s.loadG === null) return false;
+  return loadType === 'assisted' ? s.loadG <= g.loadG : s.loadG >= g.loadG;
+}
 
 const STATUS = { resting: 'Odpoczywa', canStart: 'Możesz zaczynać', go: 'Czas na serię' } as const;
 
@@ -44,6 +74,7 @@ export function RestView({
   lastSet,
   askExtra,
   upcoming,
+  line,
   onAnswerExtra,
   onEditSet,
   onStart,
@@ -60,6 +91,8 @@ export function RestView({
   askExtra: boolean;
   /** Shown when the next set is a different exercise. */
   upcoming: ItemView | null;
+  /** A short line for this rest, if any are left (chapter 10). */
+  line: string | null;
   onAnswerExtra: (yes: boolean) => void;
   onEditSet: (patch: Partial<Pick<LoggedSet, 'loadG' | 'reps' | 'seconds' | 'difficulty'>>) => void;
   onStart: () => void;
@@ -79,6 +112,11 @@ export function RestView({
         {others.map((p) => (
           <Timer key={p.id} person={p} rest={rests[p.id]} now={now} big={false} />
         ))}
+        {line ? (
+          <Txt variant="caption" color={color.faint}>
+            {line}
+          </Txt>
+        ) : null}
 
         {askExtra && last ? (
           <View style={styles.section}>
@@ -101,6 +139,11 @@ export function RestView({
             <Txt variant="caption" color={color.muted}>
               {ex!.name}
             </Txt>
+            {lastSet.ghost && !ghostBeaten(lastSet, ex!.loadType) ? (
+              <Animated.View exiting={FadeOutUp.duration(450)}>
+                <Txt variant="label" color={color.faint}>{`Duch z zeszłego razu: ${ghostText(lastSet.ghost, ex!.loadType)}`}</Txt>
+              </Animated.View>
+            ) : null}
             {ex!.loadType !== 'band' ? (
               <Stepper
                 label={ex!.loadType === 'assisted' ? 'Wspomaganie' : ex!.loadType === 'bodyweight' ? 'Dodatkowy ciężar' : 'Ciężar'}

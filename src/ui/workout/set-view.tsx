@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import type { ItemView } from '../../db/repo';
+import type { Ghost, ItemView } from '../../db/repo';
 import { formatKg } from '../../domain/format';
 import { type Rest, restStatus } from '../../domain/rest';
 import type { SetKind } from '../../domain/types';
@@ -49,6 +49,7 @@ export function SetView({
   totalLabel,
   firstOfExercise,
   prefillLoadG,
+  ghost,
   partner,
   now,
   onDone,
@@ -64,6 +65,8 @@ export function SetView({
   totalLabel: string;
   firstOfExercise: boolean;
   prefillLoadG: number | null;
+  /** Last time's result for this set (chapter 10); hidden after a "ciężko" set. */
+  ghost: Ghost | null;
   /** The other person in "Razem", so you know how long they have been resting. */
   partner: { name: string; slug: string; rest: Rest | null } | null;
   now: number;
@@ -130,6 +133,12 @@ export function SetView({
           {warmup ? 'Lekko, żeby się rozgrzać. Ta seria nie wchodzi do statystyk.' : `Skończ na ${item.repsMax} albo wcześniej, gdy psuje się technika.`}
           {showLoad && prefillLoadG !== null && loadCaption[exercise.loadType] ? ` Ciężar: ${loadCaption[exercise.loadType]}.` : ''}
         </Txt>
+
+        {ghost ? (
+          <Txt variant="label" color={color.faint}>
+            {`Duch z zeszłego razu: ${ghost.loadG ? `${formatKg(ghost.loadG)} kg × ` : ''}${ghost.reps ?? `${ghost.seconds} s`}`}
+          </Txt>
+        ) : null}
 
         {partner ? (
           <View style={styles.partner} accessible accessibilityLabel={`${partner.name} ${partnerRest ? REST_TEXT[partnerRest.phase] : 'jest gotowy'}`}>

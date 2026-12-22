@@ -4,6 +4,7 @@ import { randomUUID } from 'expo-crypto';
 
 import type { Day, Difficulty, LoadType, Measure, SetKind, WorkoutItem } from '../domain/types';
 import { type StatSet, exerciseScores, lowerIsBetter, overallProgressPct, progressSeries, recordWorkouts } from '../domain/stats';
+import { tonnageG } from '../domain/fun';
 import { countDays, weekForDay } from '../domain/weeks';
 import { type WorkoutState, createWorkout } from '../domain/workout';
 import * as schema from './schema';
@@ -35,7 +36,13 @@ export async function seed(db: DB, now = Date.now()) {
   }
   for (const [i, p] of SEED_PLAN.entries()) {
     const { slug, position, ...rest } = p;
-    await db.insert(schema.planItems).values({ ...stamp(now), ...rest, exerciseId: exerciseIds.get(slug)!, label: position, position: i });
+    await db.insert(schema.planItems).values({
+      ...stamp(now),
+      ...rest,
+      exerciseId: exerciseIds.get(slug)!,
+      label: position,
+      position: i,
+    });
   }
   await db.insert(schema.cycles).values({ ...stamp(now), number: 1, startedAt: now });
   // People last: their presence marks the seed as complete.
@@ -149,8 +156,16 @@ export async function logSet(db: DB, set: NewSet, now = Date.now()) {
   return row.id;
 }
 
-export async function updateSet(db: DB, id: string, patch: Partial<Pick<NewSet, 'loadG' | 'reps' | 'seconds' | 'difficulty'>>, now = Date.now()) {
-  await db.update(schema.setLogs).set({ ...patch, clientUpdatedAt: now }).where(eq(schema.setLogs.id, id));
+export async function updateSet(
+  db: DB,
+  id: string,
+  patch: Partial<Pick<NewSet, 'loadG' | 'reps' | 'seconds' | 'difficulty'>>,
+  now = Date.now(),
+) {
+  await db
+    .update(schema.setLogs)
+    .set({ ...patch, clientUpdatedAt: now })
+    .where(eq(schema.setLogs.id, id));
 }
 
 /** Soft delete, so the removal syncs. */
@@ -190,14 +205,26 @@ export async function workoutView(db: DB, workoutId: string) {
 }
 export type ItemView = Awaited<ReturnType<typeof workoutView>>[string];
 
+export type Ghost = {
+  loadG: number | null;
+  reps: number | null;
+  seconds: number | null;
+};
+
 /**
  * Pre-filled values for the next set (chapter 6.5): weight from the previous set of this exercise today,
  * otherwise from the same set last time; reps from the same set last time.
  */
 export async function prefillSet(
   db: DB,
-  q: { workoutId: string; exerciseId: string; personId: string; kind: SetKind; setIndex: number },
-): Promise<{ loadG: number | null; reps: number | null }> {
+  q: {
+    workoutId: string;
+    exerciseId: string;
+    personId: string;
+    kind: SetKind;
+    setIndex: number;
+  },
+): Promise<{ loadG: number | null; reps: number | null; ghost: Ghost | null }> {
   const base = and(
     eq(schema.workoutItems.exerciseId, q.exerciseId),
     eq(schema.setLogs.personId, q.personId),
@@ -213,10 +240,22 @@ export async function prefillSet(
     .orderBy(desc(schema.setLogs.completedAt))
     .limit(1);
   const [lastTime] = await fromSets
-    .where(and(base, ne(schema.workoutItems.workoutId, q.workoutId), eq(schema.setLogs.kind, q.kind), eq(schema.setLogs.setIndex, q.setIndex)))
+    .where(
+      and(base, ne(schema.workoutItems.workoutId, q.workoutId), eq(schema.setLogs.kind, q.kind), eq(schema.setLogs.setIndex, q.setIndex)),
+    )
     .orderBy(desc(schema.setLogs.completedAt))
     .limit(1);
-  return { loadG: today?.set.loadG ?? lastTime?.set.loadG ?? null, reps: lastTime?.set.reps ?? null };
+  const last = lastTime?.set;
+  // The ghost is the same set last time; it stays away after a set that felt "ciężko" (chapter 10).
+  const ghost =
+    last && q.kind === 'working' && (last.reps !== null || last.seconds !== null) && last.difficulty !== 'hard'
+      ? { loadG: last.loadG, reps: last.reps, seconds: last.seconds }
+      : null;
+  return {
+    loadG: today?.set.loadG ?? last?.loadG ?? null,
+    reps: last?.reps ?? null,
+    ghost,
+  };
 }
 
 /** Most recent set of the workout, for undo. */
@@ -230,7 +269,12 @@ type Exercise = typeof schema.exercises.$inferSelect;
 /** A person's sets from finished workouts, grouped by exercise, with body weights for the stats. */
 async function personHistory(db: DB, personId: string) {
   const rows = await db
-    .select({ set: schema.setLogs, exercise: schema.exercises, workoutId: schema.workouts.id, startedAt: schema.workouts.startedAt })
+    .select({
+      set: schema.setLogs,
+      exercise: schema.exercises,
+      workoutId: schema.workouts.id,
+      startedAt: schema.workouts.startedAt,
+    })
     .from(schema.setLogs)
     .innerJoin(schema.workoutItems, eq(schema.workoutItems.id, schema.setLogs.workoutItemId))
     .innerJoin(schema.workouts, eq(schema.workouts.id, schema.workoutItems.workoutId))
@@ -244,16 +288,32 @@ async function personHistory(db: DB, personId: string) {
       ),
     );
   const weights = (
-    await db.select().from(schema.bodyWeights).where(and(eq(schema.bodyWeights.personId, personId), isNull(schema.bodyWeights.deletedAt)))
+    await db
+      .select()
+      .from(schema.bodyWeights)
+      .where(and(eq(schema.bodyWeights.personId, personId), isNull(schema.bodyWeights.deletedAt)))
   ).map((w) => ({ date: w.measuredAt, grams: w.grams }));
 
   const byExercise = new Map<string, { exercise: Exercise; sets: StatSet[] }>();
   for (const r of rows) {
-    const entry = byExercise.get(r.exercise.id) ?? { exercise: r.exercise, sets: [] };
-    entry.sets.push({ workoutId: r.workoutId, date: r.startedAt, kind: r.set.kind, loadG: r.set.loadG, reps: r.set.reps, seconds: r.set.seconds });
+    const entry = byExercise.get(r.exercise.id) ?? {
+      exercise: r.exercise,
+      sets: [],
+    };
+    entry.sets.push({
+      workoutId: r.workoutId,
+      date: r.startedAt,
+      kind: r.set.kind,
+      loadG: r.set.loadG,
+      reps: r.set.reps,
+      seconds: r.set.seconds,
+    });
     byExercise.set(r.exercise.id, entry);
   }
-  const perExercise = [...byExercise.values()].map(({ exercise, sets }) => ({ exercise, ...exerciseScores(exercise, sets, weights) }));
+  const perExercise = [...byExercise.values()].map(({ exercise, sets }) => ({
+    exercise,
+    ...exerciseScores(exercise, sets, weights),
+  }));
   return { rows, perExercise };
 }
 
@@ -321,11 +381,17 @@ export async function planItem(db: DB, id: string): Promise<PlanRow | null> {
 }
 
 export type PlanPatch = Partial<
-  Pick<typeof schema.planItems.$inferInsert, 'warmupSets' | 'minSets' | 'maxSets' | 'repsMin' | 'repsMax' | 'restMinS' | 'restMaxS' | 'perSide'>
+  Pick<
+    typeof schema.planItems.$inferInsert,
+    'warmupSets' | 'minSets' | 'maxSets' | 'repsMin' | 'repsMax' | 'restMinS' | 'restMaxS' | 'perSide'
+  >
 >;
 
 export async function updatePlanItem(db: DB, id: string, patch: PlanPatch, now = Date.now()) {
-  await db.update(schema.planItems).set({ ...patch, clientUpdatedAt: now }).where(eq(schema.planItems.id, id));
+  await db
+    .update(schema.planItems)
+    .set({ ...patch, clientUpdatedAt: now })
+    .where(eq(schema.planItems.id, id));
 }
 
 export async function removePlanItem(db: DB, id: string, now = Date.now()) {
@@ -335,7 +401,10 @@ export async function removePlanItem(db: DB, id: string, now = Date.now()) {
 /** Positions follow the given order; labels become 1, 2, 3… since the coach's "1a/1b" grouping no longer holds. */
 export async function reorderPlan(db: DB, ids: string[], now = Date.now()) {
   for (const [i, id] of ids.entries()) {
-    await db.update(schema.planItems).set({ position: i, label: String(i + 1), clientUpdatedAt: now }).where(eq(schema.planItems.id, id));
+    await db
+      .update(schema.planItems)
+      .set({ position: i, label: String(i + 1), clientUpdatedAt: now })
+      .where(eq(schema.planItems.id, id));
   }
 }
 
@@ -370,10 +439,22 @@ export async function library(db: DB) {
 export type ExercisePatch = Partial<Pick<Exercise, 'name' | 'loadType' | 'stepG' | 'barG' | 'measure' | 'mediaUri'>>;
 
 export async function updateExercise(db: DB, id: string, patch: ExercisePatch, now = Date.now()) {
-  await db.update(schema.exercises).set({ ...patch, clientUpdatedAt: now }).where(eq(schema.exercises.id, id));
+  await db
+    .update(schema.exercises)
+    .set({ ...patch, clientUpdatedAt: now })
+    .where(eq(schema.exercises.id, id));
 }
 
-export async function createExercise(db: DB, e: { name: string; loadType: LoadType; measure?: Measure; mediaUri?: string | null }, now = Date.now()) {
+export async function createExercise(
+  db: DB,
+  e: {
+    name: string;
+    loadType: LoadType;
+    measure?: Measure;
+    mediaUri?: string | null;
+  },
+  now = Date.now(),
+) {
   const row = {
     ...stamp(now),
     slug: null,
@@ -394,7 +475,13 @@ export async function getNote(db: DB, exerciseId: string, personId: string) {
   const [n] = await db
     .select()
     .from(schema.exerciseNotes)
-    .where(and(eq(schema.exerciseNotes.exerciseId, exerciseId), eq(schema.exerciseNotes.personId, personId), isNull(schema.exerciseNotes.deletedAt)));
+    .where(
+      and(
+        eq(schema.exerciseNotes.exerciseId, exerciseId),
+        eq(schema.exerciseNotes.personId, personId),
+        isNull(schema.exerciseNotes.deletedAt),
+      ),
+    );
   return n ?? null;
 }
 
@@ -413,13 +500,22 @@ export async function exerciseHistory(db: DB, exerciseId: string, personId: stri
   const byWorkout = new Map<string, { workoutId: string; date: number; sets: (typeof rows)[number]['set'][] }>();
   for (const r of rows) {
     if (r.exercise.id !== exerciseId) continue;
-    const w = byWorkout.get(r.workoutId) ?? { workoutId: r.workoutId, date: r.startedAt, sets: [] };
+    const w = byWorkout.get(r.workoutId) ?? {
+      workoutId: r.workoutId,
+      date: r.startedAt,
+      sets: [],
+    };
     w.sets.push(r.set);
     byWorkout.set(r.workoutId, w);
   }
   const workouts = [...byWorkout.values()].sort((a, b) => b.date - a.date);
   for (const w of workouts) w.sets.sort((a, b) => a.completedAt - b.completedAt);
-  return { metric: stats?.metric ?? null, scores: stats?.scores ?? [], records: stats ? recordWorkouts(stats.metric, stats.scores) : [], workouts };
+  return {
+    metric: stats?.metric ?? null,
+    scores: stats?.scores ?? [],
+    records: stats ? recordWorkouts(stats.metric, stats.scores) : [],
+    workouts,
+  };
 }
 
 /** Current best per exercise (the record to beat), for the records list. */
@@ -446,7 +542,10 @@ export async function finishedWorkouts(db: DB) {
     .where(and(isNotNull(schema.workouts.finishedAt), isNull(schema.workouts.deletedAt)))
     .orderBy(desc(schema.workouts.startedAt));
   const parts = await db.select().from(schema.workoutParticipants).where(isNull(schema.workoutParticipants.deletedAt));
-  return ws.map((w) => ({ ...w, participants: parts.filter((p) => p.workoutId === w.id) }));
+  return ws.map((w) => ({
+    ...w,
+    participants: parts.filter((p) => p.workoutId === w.id),
+  }));
 }
 
 export async function bodyWeights(db: DB, personId: string) {
@@ -459,4 +558,144 @@ export async function bodyWeights(db: DB, personId: string) {
 
 export async function addBodyWeight(db: DB, personId: string, grams: number, now = Date.now()) {
   await db.insert(schema.bodyWeights).values({ ...stamp(now), personId, grams, measuredAt: now });
+}
+
+// ---- Phase 6: coach export ----
+
+/** Check-only drills (1a–1d) are kept as warm-up sets, so the coach's sheet can show "✓". */
+export async function logWarmupChecks(db: DB, state: WorkoutState, now = Date.now()) {
+  for (const [workoutItemId, checks] of Object.entries(state.warmup)) {
+    for (const personId of state.people) {
+      for (let setIndex = 1; setIndex <= checks; setIndex++) {
+        await logSet(
+          db,
+          {
+            workoutItemId,
+            personId,
+            kind: 'warmup',
+            setIndex,
+            loadG: null,
+            reps: null,
+            seconds: null,
+            difficulty: null,
+          },
+          now,
+        );
+      }
+    }
+  }
+}
+
+export async function cycles(db: DB) {
+  return db.select().from(schema.cycles).where(isNull(schema.cycles.deletedAt)).orderBy(desc(schema.cycles.number));
+}
+
+/** Everything one person's coach sheet needs for a cycle. With repeats of a day and week, the latest workout wins. */
+export async function coachExportData(db: DB, cycleId: string, personId: string) {
+  const plan = { 1: await planForDay(db, 1), 2: await planForDay(db, 2) };
+  const rows = await db
+    .select({
+      set: schema.setLogs,
+      item: schema.workoutItems,
+      workout: schema.workouts,
+      part: schema.workoutParticipants,
+      exercise: schema.exercises,
+    })
+    .from(schema.setLogs)
+    .innerJoin(schema.workoutItems, eq(schema.workoutItems.id, schema.setLogs.workoutItemId))
+    .innerJoin(schema.workouts, eq(schema.workouts.id, schema.workoutItems.workoutId))
+    .innerJoin(schema.exercises, eq(schema.exercises.id, schema.workoutItems.exerciseId))
+    .innerJoin(
+      schema.workoutParticipants,
+      and(eq(schema.workoutParticipants.workoutId, schema.workouts.id), eq(schema.workoutParticipants.personId, schema.setLogs.personId)),
+    )
+    .where(
+      and(
+        eq(schema.setLogs.personId, personId),
+        eq(schema.workouts.cycleId, cycleId),
+        isNotNull(schema.workouts.finishedAt),
+        isNull(schema.workouts.deletedAt),
+        isNull(schema.setLogs.deletedAt),
+      ),
+    )
+    .orderBy(asc(schema.setLogs.completedAt));
+
+  const latest = new Map<string, string>(); // day|week -> workout id
+  for (const r of rows) {
+    const key = `${r.workout.day}|${r.part.week}`;
+    const cur = latest.get(key);
+    if (!cur || rows.find((x) => x.workout.id === cur)!.workout.startedAt < r.workout.startedAt) latest.set(key, r.workout.id);
+  }
+  const sets = rows
+    .filter((r) => latest.get(`${r.workout.day}|${r.part.week}`) === r.workout.id)
+    .map((r) => ({
+      day: r.workout.day,
+      week: r.part.week,
+      exerciseId: r.item.exerciseId,
+      ...r.set,
+    }));
+
+  const toRow = (p: PlanRow) => ({
+    ...p.item,
+    label: p.item.label,
+    name: p.exercise.name,
+    loadType: p.exercise.loadType,
+  });
+  const coachPlan = { 1: plan[1].map(toRow), 2: plan[2].map(toRow) };
+  // Exercises done this cycle but since removed from the plan still belong on the sheet.
+  for (const day of [1, 2] as const) {
+    const known = new Set(coachPlan[day].map((r) => r.exerciseId));
+    for (const r of rows) {
+      if (r.workout.day !== day || known.has(r.item.exerciseId)) continue;
+      known.add(r.item.exerciseId);
+      coachPlan[day].push({
+        ...r.item,
+        day,
+        label: r.item.label,
+        name: r.exercise.name,
+        loadType: r.exercise.loadType,
+      } as (typeof coachPlan)[1][number]);
+    }
+  }
+  return { plan: coachPlan, sets };
+}
+
+/** Would this set beat everything this person did on the exercise before? The first time never counts. */
+export async function wouldBeRecord(
+  db: DB,
+  exerciseId: string,
+  personId: string,
+  set: { loadG: number | null; reps: number | null; seconds: number | null },
+  now = Date.now(),
+) {
+  const { rows } = await personHistory(db, personId);
+  const past = rows.filter((r) => r.exercise.id === exerciseId);
+  if (!past.length) return false;
+  const exercise = past[0].exercise;
+  const weights = (await bodyWeights(db, personId)).map((w) => ({
+    date: w.measuredAt,
+    grams: w.grams,
+  }));
+  const sets: StatSet[] = past.map((r) => ({
+    workoutId: r.workoutId,
+    date: r.startedAt,
+    kind: r.set.kind,
+    loadG: r.set.loadG,
+    reps: r.set.reps,
+    seconds: r.set.seconds,
+  }));
+  sets.push({ workoutId: 'now', date: now, kind: 'working', ...set });
+  const { metric, scores } = exerciseScores(exercise, sets, weights);
+  return recordWorkouts(metric, scores).includes('now');
+}
+
+/** Tonnage of a whole workout in grams (everyone together), for the "ile to waży" line. */
+export async function workoutTonnage(db: DB, workoutId: string) {
+  const rows = await db
+    .select({ set: schema.setLogs, exercise: schema.exercises })
+    .from(schema.setLogs)
+    .innerJoin(schema.workoutItems, eq(schema.workoutItems.id, schema.setLogs.workoutItemId))
+    .innerJoin(schema.exercises, eq(schema.exercises.id, schema.workoutItems.exerciseId))
+    .where(and(eq(schema.workoutItems.workoutId, workoutId), isNull(schema.setLogs.deletedAt)));
+  return tonnageG(rows.map((r) => ({ loadType: r.exercise.loadType, barG: r.exercise.barG, loadG: r.set.loadG, reps: r.set.reps })));
 }

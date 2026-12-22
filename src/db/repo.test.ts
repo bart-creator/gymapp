@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 
 import { nextUp, reduce, setInfo } from '../domain/workout';
+import { coachSheet } from '../export/coach';
 import * as repo from './repo';
 import * as schema from './schema';
 
@@ -116,15 +117,15 @@ test('prefill: weight from earlier today, else last time; reps from the same set
   const squat = first.state.items.find((i) => i.exerciseId && i.warmupSets === 1 && i !== first.state.items[0])!;
   const q = (workoutId: string, setIndex: number) => ({ workoutId, exerciseId: squat.exerciseId, personId: P, kind: 'working' as const, setIndex });
 
-  expect(await repo.prefillSet(db, q(first.workoutId, 1))).toEqual({ loadG: null, reps: null });
+  expect(await repo.prefillSet(db, q(first.workoutId, 1))).toEqual({ loadG: null, reps: null, ghost: null });
   await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 7, seconds: null, difficulty: null }, 2);
   await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 2, loadG: 42_500, reps: 6, seconds: null, difficulty: null }, 3);
-  expect(await repo.prefillSet(db, q(first.workoutId, 3))).toEqual({ loadG: 42_500, reps: null });
+  expect(await repo.prefillSet(db, q(first.workoutId, 3))).toEqual({ loadG: 42_500, reps: null, ghost: null });
   await repo.finishWorkout(db, first.workoutId, { [P]: true }, 4);
 
   const second = await repo.startWorkout(db, 1, [P], 5);
-  expect(await repo.prefillSet(db, q(second.workoutId, 1))).toEqual({ loadG: 40_000, reps: 7 });
-  expect(await repo.prefillSet(db, q(second.workoutId, 2))).toEqual({ loadG: 42_500, reps: 6 });
+  expect(await repo.prefillSet(db, q(second.workoutId, 1))).toEqual({ loadG: 40_000, reps: 7, ghost: { loadG: 40_000, reps: 7, seconds: null } });
+  expect(await repo.prefillSet(db, q(second.workoutId, 2))).toEqual({ loadG: 42_500, reps: 6, ghost: { loadG: 42_500, reps: 6, seconds: null } });
   expect((await repo.lastSetOf(db, first.workoutId))!.setIndex).toBe(2);
 });
 
@@ -235,4 +236,37 @@ describe('phase 4: plan editor and progress', () => {
     expect(rec.metric).toBe('e1rm');
     expect(rec.best.value).toBeCloseTo(50_000 * (1 + 8 / 30));
   });
+});
+
+test('coach export: warm-up checks become ✓, weeks come from the participant, removed exercises stay', async () => {
+  const { db, P } = await seeded();
+  let { workoutId, state } = await repo.startWorkout(db, 1, [P], 10);
+  state = reduce(state, { type: 'setWarmup', itemId: Object.keys(state.warmup)[0], checks: 2 });
+  const deadlift = state.items[0];
+  await repo.logSet(db, { workoutItemId: deadlift.id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 6, seconds: null, difficulty: null }, 11);
+  await repo.logWarmupChecks(db, state, 12);
+  await repo.finishWorkout(db, workoutId, { [P]: true }, 13);
+  await repo.removePlanItem(db, (await repo.planForDay(db, 1))[4].item.id); // drop the deadlift from the plan
+
+  const cycle = (await repo.cycles(db))[0];
+  const data = await repo.coachExportData(db, cycle.id, P);
+  const sheet = coachSheet(data.plan, data.sets);
+  const find = (name: string) => sheet.find((r) => r[1] === name)!;
+  expect(find('Bird dog')[5]).toBe('✓');
+  expect(find('Martwy ciąg klasyczny')[5]).toBe('40×6');
+  expect(find('Przysiad ze sztangą')[5]).toBe('');
+});
+
+test('ghost stays away after a "ciężko" set; record check needs history and strictly better', async () => {
+  const { db, P } = await seeded();
+  const w1 = await repo.startWorkout(db, 1, [P], 10);
+  const dl = w1.state.items[0];
+  const q = (workoutId: string) => ({ workoutId, exerciseId: dl.exerciseId, personId: P, kind: 'working' as const, setIndex: 1 });
+  expect(await repo.wouldBeRecord(db, dl.exerciseId, P, { loadG: 40_000, reps: 6, seconds: null })).toBe(false); // first time ever
+  await repo.logSet(db, { workoutItemId: dl.id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 6, seconds: null, difficulty: 'hard' }, 11);
+  await repo.finishWorkout(db, w1.workoutId, { [P]: true }, 12);
+  const w2 = await repo.startWorkout(db, 1, [P], 20);
+  expect((await repo.prefillSet(db, q(w2.workoutId))).ghost).toBeNull();
+  expect(await repo.wouldBeRecord(db, dl.exerciseId, P, { loadG: 40_000, reps: 6, seconds: null }, 21)).toBe(false); // a tie
+  expect(await repo.wouldBeRecord(db, dl.exerciseId, P, { loadG: 40_000, reps: 7, seconds: null }, 21)).toBe(true);
 });

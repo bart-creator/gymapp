@@ -6,7 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db, inTransaction } from '@/db/client';
 import * as repo from '@/db/repo';
+import { seedOf } from '@/domain/fun';
+import { restLine } from '@/domain/rest-lines';
 import { type WorkoutEvent, type WorkoutState, currentItem, needsExtraAnswer, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
+import { Confetti } from '@/ui/confetti';
 import { color, personColor, space } from '@/ui/theme';
 import { Txt } from '@/ui/txt';
 import { useNow } from '@/ui/use-now';
@@ -42,10 +45,13 @@ export default function Workout() {
   /** Always the latest state, so two quick events never build on a stale one. */
   const latest = useRef<WorkoutState | null>(null);
   // Tagged with the set it belongs to, so a slow load never pre-fills someone else's set.
-  const [prefill, setPrefill] = useState<{ key: string; loadG: number | null; reps: number | null } | null>(null);
+  const [prefill, setPrefill] = useState<({ key: string } & Awaited<ReturnType<typeof repo.prefillSet>>) | null>(null);
   const [lastSet, setLastSet] = useState<LoggedSet | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [reordering, setReordering] = useState(false);
+  const [confetti, setConfetti] = useState<{ key: number; tint: string } | null>(null);
+  /** One burst per exercise and person per workout. */
+  const celebrated = useRef(new Set<string>());
   const busy = useRef(false); // one "Zrobione" or finish at a time, whatever the taps
 
   useEffect(() => {
@@ -138,7 +144,9 @@ export default function Workout() {
       });
       latest.current = next;
       setS(next);
-      setLastSet({ id, personId, ...info, ...values, difficulty: null });
+      const logged = { id, workoutItemId: itemId, personId, ...info, ...values, difficulty: null, ghost: current?.ghost ?? null };
+      setLastSet(logged);
+      checkRecord(logged);
     } finally {
       busy.current = false;
     }
@@ -146,9 +154,23 @@ export default function Workout() {
 
   const editSet = async (patch: Partial<LoggedSet>) => {
     if (!lastSet) return;
-    setLastSet({ ...lastSet, ...patch });
-    await repo.updateSet(db, lastSet.id, patch);
+    const next = { ...lastSet, ...patch };
+    setLastSet(next);
+    const { loadG, reps, seconds, difficulty } = next;
+    await repo.updateSet(db, lastSet.id, { loadG, reps, seconds, difficulty });
+    checkRecord(next);
   };
+
+  /** Confetti when a filled-in working set beats every earlier result on the exercise (chapter 10). */
+  async function checkRecord(ls: LoggedSet) {
+    const key = `${ls.workoutItemId}/${ls.personId}`;
+    if (ls.kind !== 'working' || (ls.reps === null && ls.seconds === null) || celebrated.current.has(key)) return;
+    const exerciseId = w!.view[ls.workoutItemId].item.exerciseId;
+    if (!(await repo.wouldBeRecord(db, exerciseId, ls.personId, ls))) return;
+    celebrated.current.add(key);
+    setConfetti({ key: Date.now(), tint: who(ls.personId).color });
+    setTimeout(() => setConfetti(null), 1600);
+  }
 
   async function finish() {
     const st = latest.current;
@@ -169,7 +191,10 @@ export default function Workout() {
         if (answer === null) return;
         counted[p] = answer;
       }
-      await repo.finishWorkout(db, w.id, counted);
+      await inTransaction(async () => {
+        await repo.logWarmupChecks(db, st);
+        await repo.finishWorkout(db, w.id, counted);
+      });
       await syncRestNotifications(null, who);
       router.replace({ pathname: '/summary', params: { id: w.id } });
     } finally {
@@ -238,6 +263,7 @@ export default function Workout() {
         totalLabel={ps.wantsExtra === null && it.minSets < it.maxSets ? `${it.minSets}–${it.maxSets}` : String(total)}
         firstOfExercise={ps.done === 0}
         prefillLoadG={current?.loadG ?? null}
+        ghost={current?.ghost ?? null}
         partner={partnerId ? { ...person(partnerId), rest: s.rest[partnerId] } : null}
         now={now}
         onDone={done}
@@ -257,6 +283,7 @@ export default function Workout() {
         lastSet={lastSet}
         askExtra={!!last && needsExtraAnswer(s, last.itemId, last.person) && s.active.includes(last.person)}
         upcoming={next && next.item.id !== last?.itemId ? w.view[next.item.id] : null}
+        line={last ? restLine(seedOf(w.id), Object.values(s.sets).reduce((n, byPerson) => n + Object.values(byPerson).reduce((m, ps) => m + ps.done, 0), 0) - 1) : null}
         onAnswerExtra={(yes) => last && apply({ type: 'answerExtra', itemId: last.itemId, person: last.person, yes })}
         onEditSet={editSet}
         onStart={() => apply({ type: 'start' })}
@@ -270,6 +297,7 @@ export default function Workout() {
     <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }} edges={['top', 'bottom']}>
       {body}
       <RestSignals s={s} now={now} who={who} />
+      {confetti ? <Confetti key={confetti.key} tint={confetti.tint} /> : null}
       {reordering ? (
         <ReorderSheet
           rows={s.items

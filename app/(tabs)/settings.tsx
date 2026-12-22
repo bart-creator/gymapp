@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { db } from '@/db/client';
 import * as repo from '@/db/repo';
 import { formatKg, parseKg } from '@/domain/format';
+import { shareCoachExport } from '@/export/share';
 import { Button } from '@/ui/button';
 import { shortDate } from '@/ui/format';
 import { Stepper } from '@/ui/stepper';
@@ -14,6 +15,7 @@ import { Txt } from '@/ui/txt';
 
 type Person = Awaited<ReturnType<typeof repo.getPeople>>[number];
 type Weight = Awaited<ReturnType<typeof repo.bodyWeights>>[number];
+type Cycle = Awaited<ReturnType<typeof repo.cycles>>[number];
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -27,6 +29,44 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 /** Body weight is optional; it only lets assisted exercises count as estimated max. */
+/** The coach's .xlsx: a sheet per person, laid out like the coach's own sheet. Current cycle by default. */
+function CoachExport() {
+  const [cycles, setCycles] = useState<Cycle[]>([]);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      repo.cycles(db).then(setCycles, (e: Error) => setStatus(`Nie udało się wczytać cykli: ${e.message}`));
+    }, []),
+  );
+  const cycle = cycles.find((c) => c.id === chosen) ?? cycles[0];
+  if (!cycle) return null;
+  return (
+    <View style={{ gap: space.s }}>
+      {cycles.length > 1 ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
+          {cycles.map((c) => (
+            <Button key={c.id} label={`Cykl ${c.number}`} selected={c.id === cycle.id} onPress={() => setChosen(c.id)} />
+          ))}
+        </View>
+      ) : null}
+      <Button
+        label={`Wyślij arkusz, cykl ${cycle.number}`}
+        onPress={async () => {
+          setStatus('Przygotowuję plik…');
+          try {
+            await shareCoachExport(db, cycle);
+            setStatus(null);
+          } catch (e) {
+            setStatus(`Nie udało się przygotować pliku: ${(e as Error).message}`);
+          }
+        }}
+      />
+      {status ? <Txt variant="caption" color={color.muted}>{status}</Txt> : null}
+    </View>
+  );
+}
+
 function BodyWeight({ person }: { person: Person }) {
   const [last, setLast] = useState<Weight | null>(null);
   const [draft, setDraft] = useState<number | null>(null);
@@ -97,8 +137,15 @@ export default function Settings() {
           ))}
         </Section>
 
+        <Section title="Eksport dla trenera">
+          <Txt variant="caption" color={color.muted}>
+            Plik .xlsx z arkuszem dla każdego, jak u trenera: Dzień 1 i Dzień 2, tygodnie w kolumnach. Otwiera się w Google Sheets i w Excelu.
+          </Txt>
+          <CoachExport />
+        </Section>
+
         <Section title="Jeszcze nie działa">
-          <Txt color={color.muted}>Parowanie telefonów, stan synchronizacji, eksport dla trenera i kopia zapasowa pojawią się w kolejnych wersjach.</Txt>
+          <Txt color={color.muted}>Parowanie telefonów, stan synchronizacji i kopia zapasowa pojawią się w kolejnych wersjach.</Txt>
         </Section>
 
         <Section title="Źródło animacji">

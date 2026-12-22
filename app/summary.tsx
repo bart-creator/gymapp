@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db } from '@/db/client';
 import * as repo from '@/db/repo';
+import { funComparison, seedOf } from '@/domain/fun';
 import { BigButton, BottomBar } from '@/ui/button';
 import { color, personColor, space } from '@/ui/theme';
 import { Txt } from '@/ui/txt';
@@ -35,12 +36,14 @@ export default function Summary() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [rows, setRows] = useState<(Row & { person: Person })[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [tonnage, setTonnage] = useState<number | null>(null);
 
   useEffect(() => {
     (async () => {
       const people = await repo.getPeople(db);
       const summary = await repo.workoutSummary(db, id);
       setRows(summary.map((r) => ({ ...r, person: people.find((p) => p.id === r.personId)! })));
+      setTonnage(await repo.workoutTonnage(db, id));
     })().catch(setError);
   }, [id]);
 
@@ -50,6 +53,11 @@ export default function Summary() {
         <Txt variant="hero" accessibilityRole="header">
           Koniec treningu
         </Txt>
+        {rows && tonnage !== null && funComparison(tonnage / 1000, seedOf(id)) ? (
+          <Txt variant="title">
+            {`${rows.length > 1 ? 'Razem podnieśliście' : `${rows[0].person.name} podniósł`} mniej więcej tyle, co ${funComparison(tonnage / 1000, seedOf(id))}.`}
+          </Txt>
+        ) : null}
         {error ? <Txt color={color.muted}>Nie udało się policzyć podsumowania. Serie są zapisane. Szczegóły: {error.message}</Txt> : null}
         {rows?.map((r) => (
           <View key={r.personId} style={styles.person}>

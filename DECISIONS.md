@@ -65,3 +65,13 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Wykresy rysowane w `react-native-svg`** według skilla `dataviz`: jedna oś, legenda z imionami tekstem dla dwóch serii, odczyt wartości po dotknięciu.
 - **Wspólny wykres %:** po każdym treningu średnia zmian względem pierwszego wyniku, liczona z tego, co było wtedy wiadomo (`progressSeries`).
 - **Masa ciała wpisywana w Ustawieniach.** Do treningu liczy się ostatni pomiar sprzed jego daty.
+
+## Faza 6
+
+- **SheetJS 0.20.3 z oficjalnego CDN** (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`). Paczka `xlsx` w npm (0.18.5) jest przestarzała. Plik zapisuje `expo-file-system`, a udostępnia `expo-sharing`. Test zapisuje plik `.xlsx` i czyta go z powrotem.
+- **Arkusz trenera:** komórka tygodnia zawiera serie robocze, na przykład „40×6, 42,5×5 (C)”, „wsp. 30×8” albo „12, 10, 9”. Pusta seria to „?”, rozgrzewka 1a–1d to „✓”. Wiersze idą według aktualnego planu, a ćwiczenia usunięte z planu, które były robione w cyklu, są dopisane na końcu dnia. Przy powtórzonym dniu i tygodniu liczy się ostatni trening.
+- **Odhaczenia rozgrzewki zapisują się przy końcu treningu jako serie rozgrzewkowe**, w tej samej transakcji co zakończenie. Wcześniej ginęły razem ze stanem.
+- **Duch** to ta sama seria z ostatniego treningu. Nie pojawia się, gdy tamta seria była „ciężko”. Na ekranie przerwy znika z animacją, gdy wynik ją wyrówna albo pobije. Przy wspomaganiu wygrywa mniejsze wspomaganie.
+- **Tonaż:** sztanga liczona z gryfem, wyciąg z liczby ze stosu, hantle jako waga jednego hantla, każde razy powtórzenia. Ćwiczenia z masą ciała i wspomaganiem się nie liczą. Rozgrzewkowe serie z ciężarem się liczą. Porównanie wybiera obiekt, który mieści się 2–30 razy, różny dla różnych treningów. 19 obiektów ma wagi ze źródłami podanymi w `fun-objects.ts`. Obiekty bez źródła (skrzynka piwa, butla gazowa, lodówka, autobus) odpadły.
+- **Teksty na przerwach:** 30 linijek, każda najwyżej raz na trening. Po wyczerpaniu kolejne przerwy są bez tekstu.
+- **Konfetti przy rekordzie** odpala raz na ćwiczenie i osobę w treningu, gdy wpisana seria robocza bije wszystkie wcześniejsze wyniki. Remis i pierwszy raz się nie liczą.
