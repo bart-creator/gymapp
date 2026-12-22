@@ -37,5 +37,6 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Animacje pobrane już w fazie 2** (`npm run assets:fetch`), bo potrzebuje ich ekran serii. Ustawienia mają już podpis CC BY 4.0. Pliki nie są modyfikowane. `assets:check` podepnę pod build EAS w fazie 7.
 - **Faza 2 zawiera już szkielet treningu**: zapis w SQLite, menu „⋯” bez zmiany kolejności, ekran nie gaśnie. Brakuje sygnałów, powiadomień, zmiany kolejności, timera rozgrzewki i podsumowania (faza 3).
 - **Koło:** przed zakręceniem można wrócić. Po wylosowaniu powrót gestem też działa, a trening rusza dopiero po „Zaczynamy”.
-- **Ikona i ekran startowy to wciąż grafiki z szablonu Expo.** Do decyzji użytkownika (faza 7).
+- **Ikona i ekran startowy z szablonu Expo zostają**: użytkownik uznał podstawowe za wystarczające (2026-12-22).
+- **Animacje ćwiczeń kręcą się bez przerwy**, decyzja użytkownika (2026-12-22). Przy „Ogranicz ruch” stoją, z przyciskiem odtwarzania.
 - **Bramki fazy 2:** antislop (`anti-slop/audit-001-2026-12-22.md`) i krytyka impeccable (`.impeccable/critique/phase-2-2026-12-22.md`, 29/40) przeprowadzone na kodzie. Zrzutów z symulatora nie da się zrobić na Windowsie, więc wygląd ocenia użytkownik w Expo Go (`npm run go`).
