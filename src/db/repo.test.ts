@@ -109,3 +109,35 @@ test('undo soft-deletes the logged set', async () => {
   await repo.deleteSet(db, id);
   expect(await repo.setsForWorkout(db, workoutId)).toHaveLength(0);
 });
+
+test('prefill: weight from earlier today, else last time; reps from the same set last time', async () => {
+  const { db, P } = await seeded();
+  const first = await repo.startWorkout(db, 1, [P], 1);
+  const squat = first.state.items.find((i) => i.exerciseId && i.warmupSets === 1 && i !== first.state.items[0])!;
+  const q = (workoutId: string, setIndex: number) => ({ workoutId, exerciseId: squat.exerciseId, personId: P, kind: 'working' as const, setIndex });
+
+  expect(await repo.prefillSet(db, q(first.workoutId, 1))).toEqual({ loadG: null, reps: null });
+  await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 1, loadG: 40_000, reps: 7, seconds: null, difficulty: null }, 2);
+  await repo.logSet(db, { workoutItemId: squat.id, personId: P, kind: 'working', setIndex: 2, loadG: 42_500, reps: 6, seconds: null, difficulty: null }, 3);
+  expect(await repo.prefillSet(db, q(first.workoutId, 3))).toEqual({ loadG: 42_500, reps: null });
+  await repo.finishWorkout(db, first.workoutId, { [P]: true }, 4);
+
+  const second = await repo.startWorkout(db, 1, [P], 5);
+  expect(await repo.prefillSet(db, q(second.workoutId, 1))).toEqual({ loadG: 40_000, reps: 7 });
+  expect(await repo.prefillSet(db, q(second.workoutId, 2))).toEqual({ loadG: 42_500, reps: 6 });
+  expect((await repo.lastSetOf(db, first.workoutId))!.setIndex).toBe(2);
+});
+
+test('person summary: no progress after one workout, positive after a heavier one', async () => {
+  const { db, P } = await seeded();
+  expect(await repo.personSummary(db, P)).toEqual({ progressPct: null, lastWorkoutAt: null });
+  for (const [t, load] of [[10, 40_000], [20, 44_000]]) {
+    const w = await repo.startWorkout(db, 1, [P], t);
+    const item = w.state.items[0];
+    await repo.logSet(db, { workoutItemId: item.id, personId: P, kind: 'working', setIndex: 1, loadG: load, reps: 5, seconds: null, difficulty: null }, t + 1);
+    await repo.finishWorkout(db, w.workoutId, { [P]: true }, t + 2);
+  }
+  const s = await repo.personSummary(db, P);
+  expect(s.lastWorkoutAt).toBe(20);
+  expect(s.progressPct).toBeCloseTo(((64_000 - 60_000) / 60_000) * 100); // bar added
+});

@@ -26,3 +26,16 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **`households`, `household_members` i `pairing_codes` powstaną tylko w Supabase** (faza 5). Lokalnie każda tabela ma `household_id`, na razie puste.
 - **TypeScript 6** domyślnie nie ładuje `@types`, więc `tsconfig.json` wskazuje `jest` i `node`.
 - **Expo Go:** apka uruchamia się w Expo Go na iPhonie. Plik wymaga development buildu, ale dopóki wszystkie moduły są w Expo Go, to najszybszy podgląd bez Maca.
+
+## Faza 2
+
+- **`PRODUCT.md` spisany ze specyfikacji**, bez wywiadu `impeccable init`: `GYM_APP.md` odpowiada na wszystkie jego pytania.
+- **Kierunek wizualny przypięty przez rozdział 11**, więc bez losowania wariantów i strony wyboru impeccable. Ciepła ciemność (`#1B1815`), kreda (`#F3EEE7`), Przemek `#FF8A2A`, Bartek `#4EA8FF`. Kontrast tekstu ≥ 5:1 wszędzie.
+- **Barlow / Barlow Condensed zamiast San Francisco**, wbrew zasadom iOS w impeccable, bo tak każe specyfikacja.
+- **Zakładki z `expo-router/js-tabs` z pełnym tłem**, nie `NativeTabs`: na iOS 26 natywny pasek jest „szklany”, a szkło jest zakazane.
+- **Timer rysuje każdą cyfrę w komórce stałej szerokości**, więc cyfry nie skaczą niezależnie od tego, czy krój ma cyfry tabelaryczne.
+- **Animacje pobrane już w fazie 2** (`npm run assets:fetch`), bo potrzebuje ich ekran serii. Ustawienia mają już podpis CC BY 4.0. Pliki nie są modyfikowane. `assets:check` podepnę pod build EAS w fazie 7.
+- **Faza 2 zawiera już szkielet treningu**: zapis w SQLite, menu „⋯” bez zmiany kolejności, ekran nie gaśnie. Brakuje sygnałów, powiadomień, zmiany kolejności, timera rozgrzewki i podsumowania (faza 3).
+- **Koło:** przed zakręceniem można wrócić. Po wylosowaniu powrót gestem też działa, a trening rusza dopiero po „Zaczynamy”.
+- **Ikona i ekran startowy to wciąż grafiki z szablonu Expo.** Do decyzji użytkownika (faza 7).
+- **Bramki fazy 2:** antislop (`anti-slop/audit-001-2026-12-22.md`) i krytyka impeccable (`.impeccable/critique/phase-2-2026-12-22.md`, 29/40) przeprowadzone na kodzie. Zrzutów z symulatora nie da się zrobić na Windowsie, więc wygląd ocenia użytkownik w Expo Go (`npm run go`).
