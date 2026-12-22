@@ -19,6 +19,7 @@ export function ExerciseArt({
   maxWidth = 512,
   note,
   onPress,
+  fill,
 }: {
   slug: string | null;
   /** The user's own photo or film, replacing the drawing. */
@@ -26,6 +27,8 @@ export function ExerciseArt({
   maxWidth?: number;
   note?: string | null;
   onPress?: () => void;
+  /** Grow into the space a screen leaves for it, instead of a fixed 4:3 sheet. */
+  fill?: boolean;
 }) {
   const reduce = useReducedMotion();
   const [play, setPlay] = useState(false);
@@ -33,13 +36,13 @@ export function ExerciseArt({
   const source = mediaUri ? { uri: mediaUri } : slug ? exerciseMedia[slug] : undefined;
 
   return (
-    <View style={{ gap: space.s, maxWidth, width: '100%', alignSelf: 'center' }}>
+    <View style={[{ gap: space.s, maxWidth, width: '100%', alignSelf: 'center' }, fill && { flex: 1 }]}>
       <Pressable
         onPress={reduce ? () => setPlay((p) => !p) : onPress}
         disabled={!reduce && !onPress}
         accessibilityRole={reduce || onPress ? 'button' : 'image'}
         accessibilityLabel={reduce ? (play ? 'Zatrzymaj animację' : 'Odtwórz animację') : onPress ? 'Powiększ animację' : 'Animacja ćwiczenia'}
-        style={styles.paper}>
+        style={[styles.paper, fill && styles.fill]}>
         {source ? (
           <Image source={source} style={styles.image} contentFit="contain" autoplay={!reduce || play} />
         ) : (
@@ -90,6 +93,7 @@ function OwnVideo({ uri, maxWidth, paused, onToggle }: { uri: string; maxWidth: 
 const styles = StyleSheet.create({
   paper: { backgroundColor: color.paper, borderRadius: 4, aspectRatio: 4 / 3, overflow: 'hidden', justifyContent: 'center' },
   image: { width: '100%', height: '100%' },
+  fill: { flex: 1, aspectRatio: undefined },
   missing: { textAlign: 'center', padding: space.l },
   play: {
     position: 'absolute',

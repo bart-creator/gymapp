@@ -223,14 +223,23 @@ export default function Workout() {
       />
     );
   } else if (phase.kind === 'set') {
+    const it = w.view[phase.itemId].item;
+    const ps = s.sets[phase.itemId][phase.person];
+    const total = ps.wantsExtra === false ? it.minSets : it.maxSets;
+    const partnerId = s.active.find((p) => p !== phase.person);
     body = (
       <SetView
         key={`${phase.itemId}/${phase.person}`}
         person={person(phase.person)}
         view={w.view[phase.itemId]}
         info={setInfo(s, phase.itemId, phase.person)}
-        firstOfExercise={s.sets[phase.itemId][phase.person].done === 0}
+        workingDone={Math.max(0, ps.done - it.warmupSets)}
+        workingTotal={total}
+        totalLabel={ps.wantsExtra === null && it.minSets < it.maxSets ? `${it.minSets}–${it.maxSets}` : String(total)}
+        firstOfExercise={ps.done === 0}
         prefillLoadG={current?.loadG ?? null}
+        partner={partnerId ? { ...person(partnerId), rest: s.rest[partnerId] } : null}
+        now={now}
         onDone={done}
         onMenu={menu}
       />
