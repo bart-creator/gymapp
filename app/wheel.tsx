@@ -39,7 +39,7 @@ export default function Wheel() {
     repo.getPeople(db).then(setPeople);
   }, []);
 
-  const disc = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.value}deg` }] }));
+  const disc = useAnimatedStyle(() => ({ transform: [{ rotate: `${rotation.get()}deg` }] }));
   const bySlug = (slug: string) => people.find((p) => p.slug === slug)!;
 
   const spin = () => {
@@ -48,9 +48,11 @@ export default function Wheel() {
     // Resolved here, on the JS thread: the finish callback runs on the UI thread and may only hand over plain values.
     const starter = bySlug(result);
     setSpinning(true);
-    rotation.value = withTiming(targetAngle(result), { duration: reduce ? 600 : 4200, easing: Easing.out(Easing.cubic) }, (done) => {
-      if (done) scheduleOnRN(setWinner, starter);
-    });
+    rotation.set(
+      withTiming(targetAngle(result), { duration: reduce ? 600 : 4200, easing: Easing.out(Easing.cubic) }, (done) => {
+        if (done) scheduleOnRN(setWinner, starter);
+      }),
+    );
   };
 
   const begin = async () => {

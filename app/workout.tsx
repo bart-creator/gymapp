@@ -1,7 +1,9 @@
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
 import { ActionSheetIOS, Alert } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { db, inTransaction } from '@/db/client';
@@ -162,6 +164,7 @@ export default function Workout() {
       });
       latest.current = next;
       setS(next);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       const logged = { id, workoutItemId: itemId, personId, ...info, ...values, difficulty: null, ghost: current?.ghost ?? null };
       setLastSet(logged);
       checkRecord(logged);
@@ -315,7 +318,10 @@ export default function Workout() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }} edges={['top', 'bottom']}>
-      {body}
+      {/* A short cross-fade between warm-up, set and rest; skipped with Reduce Motion (Reanimated's default). */}
+      <Animated.View key={phase.kind === 'set' ? `set/${phase.itemId}/${phase.person}` : phase.kind} entering={FadeIn.duration(220)} style={{ flex: 1 }}>
+        {body}
+      </Animated.View>
       <RestSignals s={s} now={now} who={who} />
       {confetti ? <Confetti key={confetti.key} tint={confetti.tint} /> : null}
       {reordering ? (

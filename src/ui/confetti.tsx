@@ -11,11 +11,11 @@ function Piece({ i, tint, width }: { i: number; tint: string; width: number }) {
   const drift = (((i * 53) % 21) - 10) * 4;
   const spin = ((i * 29) % 7) * 90;
   useEffect(() => {
-    t.value = withTiming(1, { duration: 1100 + (i % 5) * 80, easing: Easing.out(Easing.quad) });
+    t.set(withTiming(1, { duration: 1100 + (i % 5) * 80, easing: Easing.out(Easing.quad) }));
   }, [t, i]);
   const style = useAnimatedStyle(() => ({
-    opacity: 1 - t.value * t.value,
-    transform: [{ translateX: x * width + drift * t.value }, { translateY: -20 + t.value * 300 }, { rotate: `${spin * t.value}deg` }],
+    opacity: 1 - t.get() * t.get(),
+    transform: [{ translateX: x * width + drift * t.get() }, { translateY: -20 + t.get() * 300 }, { rotate: `${spin * t.get()}deg` }],
   }));
   return <Animated.View style={[styles.piece, { backgroundColor: tint, opacity: 0.6 + (i % 3) * 0.2 }, style]} />;
 }

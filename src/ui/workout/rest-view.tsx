@@ -46,6 +46,19 @@ export function ghostBeaten(s: LoggedSet, loadType: string) {
   return loadType === 'assisted' ? s.loadG <= g.loadG : s.loadG >= g.loadG;
 }
 
+/** How far the rest has gone, with a tick where "Możesz zaczynać" begins. Full bar = "Czas na serię". */
+function RestBar({ rest, now, tint }: { rest: Rest; now: number; tint: string }) {
+  const span = rest.maxEndsAt - rest.startedAt;
+  const done = Math.min(1, Math.max(0, (now - rest.startedAt) / span));
+  const tick = rest.minEndsAt === null ? null : (rest.minEndsAt - rest.startedAt) / span;
+  return (
+    <View style={styles.bar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <View style={[styles.barFill, { width: `${done * 100}%`, backgroundColor: tint }]} />
+      {tick !== null ? <View style={[styles.barTick, { left: `${tick * 100}%` }]} /> : null}
+    </View>
+  );
+}
+
 const STATUS = { resting: 'Odpoczywa', canStart: 'Możesz zaczynać', go: 'Czas na serię' } as const;
 
 function Timer({ person, rest, now, big }: { person: Person; rest: Rest | null; now: number; big: boolean }) {
@@ -58,6 +71,7 @@ function Timer({ person, rest, now, big }: { person: Person; rest: Rest | null; 
         {person.name}
       </Txt>
       {st && st.phase !== 'go' ? <Clock ms={st.remainingMs} size={big ? 112 : 40} /> : null}
+      {big && rest ? <RestBar rest={rest} now={now} tint={tint} /> : null}
       <Txt variant={big ? 'title' : 'label'} color={st?.phase === 'resting' || !st ? color.muted : color.chalk}>
         {status}
       </Txt>
@@ -218,6 +232,9 @@ export function RestView({
 const styles = StyleSheet.create({
   content: { padding: space.l, gap: space.xl, paddingBottom: space.xxl },
   timerBig: { gap: space.xs },
+  bar: { height: 6, borderRadius: 3, backgroundColor: color.line, overflow: 'visible', marginVertical: space.xs },
+  barFill: { height: 6, borderRadius: 3 },
+  barTick: { position: 'absolute', top: -4, width: 2, height: 14, backgroundColor: color.chalk },
   timerSmall: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: space.l },
   section: { gap: space.m, paddingTop: space.l, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.line },
   choice: { flexDirection: 'row', gap: space.s },

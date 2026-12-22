@@ -30,12 +30,12 @@ export function RestSignals({ s, now, who }: { s: WorkoutState; now: number; who
       // First threshold a light tap, second a stronger warning. No sound.
       if (st === 'go') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       else Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      tint.value = who(p).color;
-      flash.value = withSequence(withTiming(0.45, { duration: 120 }), withTiming(0, { duration: 480 }));
+      tint.set(who(p).color);
+      flash.set(withSequence(withTiming(0.45, { duration: 120 }), withTiming(0, { duration: 480 })));
     }
   }, [s, now, who, flash, tint]);
 
-  const style = useAnimatedStyle(() => ({ opacity: flash.value, backgroundColor: tint.value }));
+  const style = useAnimatedStyle(() => ({ opacity: flash.get(), backgroundColor: tint.get() }));
   return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, style]} />;
 }
 
