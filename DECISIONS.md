@@ -91,3 +91,6 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Synchronizacja uruchamia się** przy otwarciu apki, po powrocie apki na ekran, po odzyskaniu sieci (`expo-network`), po zakończeniu treningu i ręcznie. Przy błędzie pokazuje spokojne „Synchronizacja czeka”.
 - **Domyślny profil telefonu** (Razem, Przemek albo Bartek) jest zapisany lokalnie w `sync_meta` i nie jest synchronizowany.
 - **Do zrobienia po otrzymaniu kluczy:** uruchomić migrację w projekcie, sprawdzić logowanie anonimowe, parowanie i RLS na żywym projekcie na dwóch telefonach.
+- **Sprawdzone na żywym projekcie (2026-12-22):** logowanie anonimowe, tworzenie gospodarstwa, kod parowania, dołączenie drugiego konta, zły kod, obce konto bez odczytu i zapisu (RLS, `42501`), dostęp do bucketu, upsert z `server_rev`, ponowienie, odrzucenie starszego zapisu i pobieranie. W projekcie zostały konta i gospodarstwa testowe.
+- **Supabase wymaga włączenia obu przełączników:** „Allow new users to sign up” i „Allow anonymous sign-ins”.
+- **`pgcrypto` w Supabase leży w schemacie `extensions`.** Kod parowania losuje się teraz z `gen_random_uuid()`, bez rozszerzenia (migracja `20261222000001`). Serwer testowy odtwarza ten układ.
