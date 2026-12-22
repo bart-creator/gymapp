@@ -11,6 +11,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { db, expoDb } from '@/db/client';
 import migrations from '@/db/migrations/migrations';
@@ -58,14 +59,17 @@ export default function RootLayout() {
   if (!ready) return null;
 
   return (
-    <>
+    <GestureHandlerRootView style={{ flex: 1 }}>
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.ground } }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="wheel" options={{ animation: 'fade' }} />
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
         <Stack.Screen name="summary" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="plan-item/[id]" />
+        <Stack.Screen name="library" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="history/[id]" />
       </Stack>
-    </>
+    </GestureHandlerRootView>
   );
 }

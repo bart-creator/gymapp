@@ -2,8 +2,8 @@ import { and, asc, desc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import { randomUUID } from 'expo-crypto';
 
-import type { Day, Difficulty, SetKind, WorkoutItem } from '../domain/types';
-import { type StatSet, exerciseScores, lowerIsBetter, overallProgressPct, recordWorkouts } from '../domain/stats';
+import type { Day, Difficulty, LoadType, Measure, SetKind, WorkoutItem } from '../domain/types';
+import { type StatSet, exerciseScores, lowerIsBetter, overallProgressPct, progressSeries, recordWorkouts } from '../domain/stats';
 import { countDays, weekForDay } from '../domain/weeks';
 import { type WorkoutState, createWorkout } from '../domain/workout';
 import * as schema from './schema';
@@ -297,4 +297,166 @@ export async function workoutSummary(db: DB, workoutId: string) {
     });
   }
   return out;
+}
+
+// ---- Plan editor (tab Ćwiczenia). Edits touch only the plan; workouts keep their own copy. ----
+
+export async function planForDay(db: DB, day: Day) {
+  return db
+    .select({ item: schema.planItems, exercise: schema.exercises })
+    .from(schema.planItems)
+    .innerJoin(schema.exercises, eq(schema.exercises.id, schema.planItems.exerciseId))
+    .where(and(eq(schema.planItems.day, day), isNull(schema.planItems.deletedAt)))
+    .orderBy(asc(schema.planItems.position));
+}
+export type PlanRow = Awaited<ReturnType<typeof planForDay>>[number];
+
+export async function planItem(db: DB, id: string): Promise<PlanRow | null> {
+  const [row] = await db
+    .select({ item: schema.planItems, exercise: schema.exercises })
+    .from(schema.planItems)
+    .innerJoin(schema.exercises, eq(schema.exercises.id, schema.planItems.exerciseId))
+    .where(eq(schema.planItems.id, id));
+  return row ?? null;
+}
+
+export type PlanPatch = Partial<
+  Pick<typeof schema.planItems.$inferInsert, 'warmupSets' | 'minSets' | 'maxSets' | 'repsMin' | 'repsMax' | 'restMinS' | 'restMaxS' | 'perSide'>
+>;
+
+export async function updatePlanItem(db: DB, id: string, patch: PlanPatch, now = Date.now()) {
+  await db.update(schema.planItems).set({ ...patch, clientUpdatedAt: now }).where(eq(schema.planItems.id, id));
+}
+
+export async function removePlanItem(db: DB, id: string, now = Date.now()) {
+  await db.update(schema.planItems).set({ deletedAt: now, clientUpdatedAt: now }).where(eq(schema.planItems.id, id));
+}
+
+/** Positions follow the given order; labels become 1, 2, 3… since the coach's "1a/1b" grouping no longer holds. */
+export async function reorderPlan(db: DB, ids: string[], now = Date.now()) {
+  for (const [i, id] of ids.entries()) {
+    await db.update(schema.planItems).set({ position: i, label: String(i + 1), clientUpdatedAt: now }).where(eq(schema.planItems.id, id));
+  }
+}
+
+/** Appends an exercise to the end of a day with plain defaults: 3 × 8–12, rest 90–120 s. */
+export async function addToPlan(db: DB, day: Day, exerciseId: string, now = Date.now()) {
+  const rows = await planForDay(db, day);
+  const row = {
+    ...stamp(now),
+    day,
+    exerciseId,
+    position: rows.length ? Math.max(...rows.map((r) => r.item.position)) + 1 : 0,
+    label: String(rows.length + 1),
+    warmupSets: 0,
+    warmupReps: null,
+    minSets: 3,
+    maxSets: 3,
+    repsMin: 8,
+    repsMax: 12,
+    perSide: false,
+    restMinS: 90,
+    restMaxS: 120,
+    checkOnly: false,
+  };
+  await db.insert(schema.planItems).values(row);
+  return row.id;
+}
+
+export async function library(db: DB) {
+  return db.select().from(schema.exercises).where(isNull(schema.exercises.deletedAt)).orderBy(asc(schema.exercises.name));
+}
+
+export type ExercisePatch = Partial<Pick<Exercise, 'name' | 'loadType' | 'stepG' | 'barG' | 'measure' | 'mediaUri'>>;
+
+export async function updateExercise(db: DB, id: string, patch: ExercisePatch, now = Date.now()) {
+  await db.update(schema.exercises).set({ ...patch, clientUpdatedAt: now }).where(eq(schema.exercises.id, id));
+}
+
+export async function createExercise(db: DB, e: { name: string; loadType: LoadType; measure?: Measure; mediaUri?: string | null }, now = Date.now()) {
+  const row = {
+    ...stamp(now),
+    slug: null,
+    name: e.name.trim(),
+    loadType: e.loadType,
+    stepG: DEFAULT_STEP_G[e.loadType],
+    barG: e.loadType === 'barbell' ? DEFAULT_BAR_G : 0,
+    measure: e.measure ?? 'reps',
+    mediaUri: e.mediaUri ?? null,
+    animationNote: null,
+  };
+  if (!row.name) throw new Error('exercise name is empty');
+  await db.insert(schema.exercises).values(row);
+  return row.id;
+}
+
+export async function getNote(db: DB, exerciseId: string, personId: string) {
+  const [n] = await db
+    .select()
+    .from(schema.exerciseNotes)
+    .where(and(eq(schema.exerciseNotes.exerciseId, exerciseId), eq(schema.exerciseNotes.personId, personId), isNull(schema.exerciseNotes.deletedAt)));
+  return n ?? null;
+}
+
+export async function saveNote(db: DB, exerciseId: string, personId: string, text: string, now = Date.now()) {
+  const existing = await getNote(db, exerciseId, personId);
+  if (existing) await db.update(schema.exerciseNotes).set({ text, clientUpdatedAt: now }).where(eq(schema.exerciseNotes.id, existing.id));
+  else await db.insert(schema.exerciseNotes).values({ ...stamp(now), exerciseId, personId, text });
+}
+
+// ---- Progress tab ----
+
+/** One exercise for one person: chart scores plus the sets of each workout, newest first. */
+export async function exerciseHistory(db: DB, exerciseId: string, personId: string) {
+  const { rows, perExercise } = await personHistory(db, personId);
+  const stats = perExercise.find((e) => e.exercise.id === exerciseId) ?? null;
+  const byWorkout = new Map<string, { workoutId: string; date: number; sets: (typeof rows)[number]['set'][] }>();
+  for (const r of rows) {
+    if (r.exercise.id !== exerciseId) continue;
+    const w = byWorkout.get(r.workoutId) ?? { workoutId: r.workoutId, date: r.startedAt, sets: [] };
+    w.sets.push(r.set);
+    byWorkout.set(r.workoutId, w);
+  }
+  const workouts = [...byWorkout.values()].sort((a, b) => b.date - a.date);
+  for (const w of workouts) w.sets.sort((a, b) => a.completedAt - b.completedAt);
+  return { metric: stats?.metric ?? null, scores: stats?.scores ?? [], records: stats ? recordWorkouts(stats.metric, stats.scores) : [], workouts };
+}
+
+/** Current best per exercise (the record to beat), for the records list. */
+export async function personRecords(db: DB, personId: string) {
+  const { perExercise } = await personHistory(db, personId);
+  return perExercise
+    .filter((e) => e.scores.length > 0)
+    .map((e) => {
+      const lower = lowerIsBetter(e.metric);
+      const best = e.scores.reduce((b, sc) => ((lower ? sc.value < b.value : sc.value > b.value) ? sc : b));
+      return { exercise: e.exercise, metric: e.metric, best };
+    })
+    .sort((a, b) => a.exercise.name.localeCompare(b.exercise.name, 'pl'));
+}
+
+export async function personProgressSeries(db: DB, personId: string) {
+  return progressSeries((await personHistory(db, personId)).perExercise);
+}
+
+export async function finishedWorkouts(db: DB) {
+  const ws = await db
+    .select()
+    .from(schema.workouts)
+    .where(and(isNotNull(schema.workouts.finishedAt), isNull(schema.workouts.deletedAt)))
+    .orderBy(desc(schema.workouts.startedAt));
+  const parts = await db.select().from(schema.workoutParticipants).where(isNull(schema.workoutParticipants.deletedAt));
+  return ws.map((w) => ({ ...w, participants: parts.filter((p) => p.workoutId === w.id) }));
+}
+
+export async function bodyWeights(db: DB, personId: string) {
+  return db
+    .select()
+    .from(schema.bodyWeights)
+    .where(and(eq(schema.bodyWeights.personId, personId), isNull(schema.bodyWeights.deletedAt)))
+    .orderBy(desc(schema.bodyWeights.measuredAt));
+}
+
+export async function addBodyWeight(db: DB, personId: string, grams: number, now = Date.now()) {
+  await db.insert(schema.bodyWeights).values({ ...stamp(now), personId, grams, measuredAt: now });
 }

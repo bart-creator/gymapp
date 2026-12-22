@@ -157,7 +157,7 @@ export function RestView({
               {last ? 'Następne ćwiczenie' : 'Pierwsze ćwiczenie'}
             </Txt>
             <Txt variant="title">{upcoming.exercise.name}</Txt>
-            <ExerciseArt slug={upcoming.exercise.slug} note={upcoming.exercise.animationNote} maxWidth={320} />
+            <ExerciseArt slug={upcoming.exercise.slug} mediaUri={upcoming.exercise.mediaUri} note={upcoming.exercise.animationNote} maxWidth={320} />
           </View>
         ) : null}
       </ScrollView>

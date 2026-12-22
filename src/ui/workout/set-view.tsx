@@ -61,6 +61,7 @@ export function SetView({
 
         <ExerciseArt
           slug={exercise.slug}
+          mediaUri={exercise.mediaUri}
           note={exercise.animationNote}
           maxWidth={firstOfExercise || bigArt ? 512 : 168}
           onPress={firstOfExercise ? undefined : () => setBigArt((b) => !b)}

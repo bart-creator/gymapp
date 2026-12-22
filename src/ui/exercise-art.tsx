@@ -1,9 +1,11 @@
 import { Image } from 'expo-image';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import { exerciseMedia } from './exercise-media';
+import { isVideo } from './media';
 import { color, space } from './theme';
 import { Txt } from './txt';
 
@@ -11,10 +13,24 @@ import { Txt } from './txt';
  * The drawing on its own sheet of paper. With Reduce Motion it stays still until tapped.
  * Most drawings are 512×384; never scale them past `maxWidth`.
  */
-export function ExerciseArt({ slug, maxWidth = 512, note, onPress }: { slug: string | null; maxWidth?: number; note?: string | null; onPress?: () => void }) {
+export function ExerciseArt({
+  slug,
+  mediaUri,
+  maxWidth = 512,
+  note,
+  onPress,
+}: {
+  slug: string | null;
+  /** The user's own photo or film, replacing the drawing. */
+  mediaUri?: string | null;
+  maxWidth?: number;
+  note?: string | null;
+  onPress?: () => void;
+}) {
   const reduce = useReducedMotion();
   const [play, setPlay] = useState(false);
-  const source = slug ? exerciseMedia[slug] : undefined;
+  if (mediaUri && isVideo(mediaUri)) return <OwnVideo uri={mediaUri} maxWidth={maxWidth} paused={reduce && !play} onToggle={() => setPlay((p) => !p)} />;
+  const source = mediaUri ? { uri: mediaUri } : slug ? exerciseMedia[slug] : undefined;
 
   return (
     <View style={{ gap: space.s, maxWidth, width: '100%', alignSelf: 'center' }}>
@@ -39,12 +55,35 @@ export function ExerciseArt({ slug, maxWidth = 512, note, onPress }: { slug: str
           </View>
         ) : null}
       </Pressable>
-      {note ? (
+      {note && !mediaUri ? (
         <Txt variant="caption" color={color.muted}>
           {note}
         </Txt>
       ) : null}
     </View>
+  );
+}
+
+/** Muted and mixed with other audio, so music keeps playing (chapter 17). */
+function OwnVideo({ uri, maxWidth, paused, onToggle }: { uri: string; maxWidth: number; paused: boolean; onToggle: () => void }) {
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true;
+    p.muted = true;
+    p.audioMixingMode = 'mixWithOthers';
+    if (!paused) p.play();
+  });
+  return (
+    <Pressable
+      onPress={() => {
+        onToggle();
+        if (player.playing) player.pause();
+        else player.play();
+      }}
+      accessibilityRole="button"
+      accessibilityLabel="Film z ćwiczeniem: zatrzymaj lub odtwórz"
+      style={[styles.paper, { maxWidth, width: '100%', alignSelf: 'center', backgroundColor: color.raised }]}>
+      <VideoView player={player} style={styles.image} contentFit="contain" nativeControls={false} />
+    </Pressable>
   );
 }
 

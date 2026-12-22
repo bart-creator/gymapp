@@ -58,7 +58,7 @@ export function WarmupView({
               <Txt variant="title">{exercise.name}</Txt>
               <Txt variant="caption" color={color.muted}>{`${item.maxSets} serie po ${item.repsMin}–${item.repsMax}`}</Txt>
             </View>
-            <ExerciseArt slug={exercise.slug} note={exercise.animationNote} maxWidth={360} />
+            <ExerciseArt slug={exercise.slug} mediaUri={exercise.mediaUri} note={exercise.animationNote} maxWidth={360} />
             <View style={styles.checks}>
               {[1, 2].map((n) => {
                 const on = (checks[item.id] ?? 0) >= n;

@@ -123,3 +123,14 @@ export function overallProgressPct(perExercise: { metric: Metric; scores: Score[
     .filter((c): c is number => c !== null);
   return changes.length ? changes.reduce((a, b) => a + b, 0) / changes.length : null;
 }
+
+/** The shared chart: a person's overall progress after each workout date, from what was known by then. */
+export function progressSeries(perExercise: { metric: Metric; scores: Score[] }[]): { date: number; pct: number }[] {
+  const dates = [...new Set(perExercise.flatMap((e) => e.scores.map((s) => s.date)))].sort((a, b) => a - b);
+  const out: { date: number; pct: number }[] = [];
+  for (const d of dates) {
+    const pct = overallProgressPct(perExercise.map((e) => ({ metric: e.metric, scores: e.scores.filter((s) => s.date <= d) })));
+    if (pct !== null) out.push({ date: d, pct });
+  }
+  return out;
+}

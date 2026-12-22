@@ -6,6 +6,7 @@ import {
   estimatedMax,
   exerciseScores,
   overallProgressPct,
+  progressSeries,
   recordWorkouts,
 } from './stats';
 import { countDays, currentWeek, nextDay, nextDayTogether, weekForDay } from './weeks';
@@ -137,4 +138,15 @@ test('seed plan: 23 distinct exercises, every plan slug exists', () => {
   expect(new Set(SEED_PLAN.map((i) => i.slug)).size).toBe(23);
   const slugs = new Set(SEED_EXERCISES.map((e) => e.slug));
   expect(SEED_PLAN.every((i) => slugs.has(i.slug))).toBe(true);
+});
+
+test('progress series: one point per date once there is something to compare', () => {
+  const sc = (date: number, value: number) => ({ workoutId: `w${date}`, date, value });
+  const series = progressSeries([
+    { metric: 'e1rm', scores: [sc(1, 100), sc(2, 110), sc(3, 120)] },
+    { metric: 'reps', scores: [sc(2, 10), sc(3, 15)] },
+  ]);
+  expect(series.map((p) => p.date)).toEqual([2, 3]);
+  expect(series[0].pct).toBeCloseTo(10);
+  expect(series[1].pct).toBeCloseTo((20 + 50) / 2);
 });

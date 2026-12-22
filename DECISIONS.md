@@ -53,3 +53,15 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Timer 60 s na rozgrzewce żyje tylko na ekranie**, poza zapisanym stanem: po ubiciu apki się nie odtwarza.
 - **Typowane trasy Expo Router wyłączone.** Generowany plik `.expo/types` zmieniał się zależnie od tego, kto ostatnio uruchomił serwer, przez co typecheck raz przechodził, a raz nie. Powrót z treningu na „Dziś” przez `router.dismissAll()`.
 - **Scenariusze Maestro z rozdziału 3 nie powstały.** Nie da się ich uruchomić na tej maszynie (brak symulatora iOS). Całe przejście treningu sprawdzają testy logiki i bazy.
+
+## Faza 4
+
+- **Kolory osób przyciemnione do `#EC7A1F` (Przemek) i `#4598EC` (Bartek)** w całej apce. Walidator palety ze skilla `dataviz` wymaga pasma jasności 0,48–0,70 na ciemnym tle i teraz wszystkie testy przechodzą. Ciemny tekst na tych kolorach ma kontrast 6,2:1 i 5,85:1.
+- **Przeciąganie kolejności: `react-native-reorderable-list` 0.18.3** (sam JS, w Expo Go działa). Korzysta ze starszego API `Gesture` w Gesture Handler 3, więc trzeba to sprawdzić na iPhonie. Root layout dostał wymagany `GestureHandlerRootView`.
+- **Zmiana kolejności w planie numeruje pozycje od nowa (1, 2, 3…).** Etykiety trenera „1a/1b” znikają, bo po przestawieniu przestają cokolwiek znaczyć.
+- **Nowe ćwiczenie w planie dostaje domyślnie 3 × 8–12 i przerwę 90–120 s.** Wszystko da się zmienić.
+- **Typ obciążenia, krok, gryf, miara i własny film należą do ćwiczenia**, więc obowiązują w obu dniach. Serie, powtórzenia, przerwy, rozgrzewka i „na stronę” należą do pozycji w planie danego dnia.
+- **Własne zdjęcia i filmy są kopiowane do katalogu dokumentów apki** (`expo-file-system`), z limitem 20 MB. Wysyłka do Supabase Storage przyjdzie w fazie 5. Filmy są wyciszone i grają razem z muzyką (`audioMixingMode: 'mixWithOthers'`).
+- **Wykresy rysowane w `react-native-svg`** według skilla `dataviz`: jedna oś, legenda z imionami tekstem dla dwóch serii, odczyt wartości po dotknięciu.
+- **Wspólny wykres %:** po każdym treningu średnia zmian względem pierwszego wyniku, liczona z tego, co było wtedy wiadomo (`progressSeries`).
+- **Masa ciała wpisywana w Ustawieniach.** Do treningu liczy się ostatni pomiar sprzed jego daty.

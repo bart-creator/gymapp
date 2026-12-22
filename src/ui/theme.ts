@@ -10,8 +10,8 @@ export const color = {
   faint: '#978C80',
   /** Exercise drawings have a white background: they sit on a deliberate sheet of paper. */
   paper: '#FFFFFF',
-  przemek: '#FF8A2A',
-  bartek: '#4EA8FF',
+  przemek: '#EC7A1F',
+  bartek: '#4598EC',
 } as const;
 
 export function personColor(slug: string): string {

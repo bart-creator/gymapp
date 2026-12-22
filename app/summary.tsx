@@ -66,7 +66,7 @@ export default function Summary() {
               <Line label="Rekordy">Pierwszy trening z wynikami. Od następnego jest się z czym porównać.</Line>
             )}
             {r.emptySets > 0 ? (
-              <Line label="Do uzupełnienia">{`${sets(r.emptySets)} bez powtórzeń. Uzupełnisz je w historii w zakładce Postęp, gdy ta zacznie działać.`}</Line>
+              <Line label="Do uzupełnienia">{`${sets(r.emptySets)} bez powtórzeń. Uzupełnisz je w zakładce Postęp, w historii treningów.`}</Line>
             ) : null}
           </View>
         ))}

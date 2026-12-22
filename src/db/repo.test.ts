@@ -161,3 +161,78 @@ test('workout summary: record, improvement, empty sets; the first workout has no
   expect(third.improved).toEqual([]);
   expect(third.hadHistory).toBe(true);
 });
+
+describe('phase 4: plan editor and progress', () => {
+  test('plan edits: update, reorder, add, remove; a running workout keeps its copy', async () => {
+    const { db, P } = await seeded();
+    const day2 = await repo.planForDay(db, 2);
+    expect(day2).toHaveLength(13);
+    const running = await repo.startWorkout(db, 2, [P]);
+
+    await repo.updatePlanItem(db, day2[3].item.id, { minSets: 4, maxSets: 4 });
+    await repo.reorderPlan(db, [day2[3].item.id, ...day2.filter((_, i) => i !== 3).map((r) => r.item.id)]);
+    const id = await repo.createExercise(db, { name: '  Wiosłowanie na maszynie ', loadType: 'stack' });
+    await repo.addToPlan(db, 2, id);
+    await repo.removePlanItem(db, day2[12].item.id);
+
+    const after = await repo.planForDay(db, 2);
+    expect(after).toHaveLength(13);
+    expect(after[0].item).toMatchObject({ minSets: 4, label: '1' });
+    expect(after.at(-1)!.exercise).toMatchObject({ name: 'Wiosłowanie na maszynie', stepG: 5000, slug: null });
+    await expect(repo.createExercise(db, { name: '   ', loadType: 'band' })).rejects.toThrow();
+
+    const copy = await db.select().from(schema.workoutItems).where(eq(schema.workoutItems.workoutId, running.workoutId));
+    expect(copy.find((i) => i.exerciseId === day2[3].item.exerciseId)!.minSets).toBe(3);
+  });
+
+  test('notes are per person and upsert', async () => {
+    const { db, P, B } = await seeded();
+    const [{ exercise }] = await repo.planForDay(db, 1);
+    await repo.saveNote(db, exercise.id, P, 'Łokcie przy ciele');
+    await repo.saveNote(db, exercise.id, P, 'Łokcie przy ciele, wolno w dół');
+    expect((await repo.getNote(db, exercise.id, P))!.text).toBe('Łokcie przy ciele, wolno w dół');
+    expect(await repo.getNote(db, exercise.id, B)).toBeNull();
+  });
+
+  test('history, records, series and corrections recalculate from sets', async () => {
+    const { db, P } = await seeded();
+    const setIds: string[] = [];
+    let exerciseId = '';
+    for (const [t, load] of [[10, 40_000], [20, 50_000]] as const) {
+      const w = await repo.startWorkout(db, 1, [P], t);
+      const item = w.state.items[0];
+      exerciseId = item.exerciseId;
+      setIds.push(await repo.logSet(db, { workoutItemId: item.id, personId: P, kind: 'working', setIndex: 1, loadG: load, reps: 5, seconds: null, difficulty: null }, t + 1));
+      await repo.finishWorkout(db, w.workoutId, { [P]: true }, t + 2);
+    }
+    let h = await repo.exerciseHistory(db, exerciseId, P);
+    expect(h.workouts.map((w) => w.date)).toEqual([20, 10]);
+    expect(h.records).toHaveLength(1);
+    expect((await repo.personRecords(db, P))[0].best.date).toBe(20);
+    expect(await repo.personProgressSeries(db, P)).toHaveLength(1);
+
+    await repo.updateSet(db, setIds[1], { loadG: 30_000 }); // correction after the workout
+    h = await repo.exerciseHistory(db, exerciseId, P);
+    expect(h.records).toHaveLength(0);
+    expect((await repo.personProgressSeries(db, P))[0].pct).toBeLessThan(0);
+    expect(await repo.finishedWorkouts(db)).toHaveLength(2);
+  });
+
+  test('body weight makes assisted pull-ups use estimated max', async () => {
+    const { db, P } = await seeded();
+    const logPullUp = async (t: number) => {
+      const w = await repo.startWorkout(db, 2, [P], t);
+      const view = await repo.workoutView(db, w.workoutId);
+      const pullUp = Object.values(view).find((v) => v.exercise.slug === 'assisted-pull-up')!;
+      await repo.logSet(db, { workoutItemId: pullUp.item.id, personId: P, kind: 'working', setIndex: 1, loadG: 30_000, reps: 8, seconds: null, difficulty: null }, t + 1);
+      await repo.finishWorkout(db, w.workoutId, { [P]: true }, t + 2);
+    };
+    await logPullUp(10);
+    expect((await repo.personRecords(db, P))[0].metric).toBe('assistance');
+    await repo.addBodyWeight(db, P, 80_000, 1);
+    expect((await repo.bodyWeights(db, P))[0].grams).toBe(80_000);
+    const [rec] = await repo.personRecords(db, P);
+    expect(rec.metric).toBe('e1rm');
+    expect(rec.best.value).toBeCloseTo(50_000 * (1 + 8 / 30));
+  });
+});
