@@ -11,8 +11,11 @@
       "ios"
     ],
     "ios": {
-      "bundleIdentifier": "com.gymapp.family",
-      "supportsTablet": false
+      "bundleIdentifier": "pl.przemekbartek.silownia",
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSSupportsLiveActivities": true
+      }
     },
     "plugins": [
       "expo-router",
@@ -34,7 +37,13 @@
           "microphonePermission": false
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.pl.przemekbartek.silownia"
+        }
+      ]
     ],
     "experiments": {
       "reactCompiler": true

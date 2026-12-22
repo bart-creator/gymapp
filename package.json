@@ -31,6 +31,7 @@
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-video": "~58.0.14",
+    "expo-widgets": "~58.0.34",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
@@ -64,7 +65,8 @@
     "test": "node --experimental-vm-modules --no-warnings node_modules/jest/bin/jest.js --passWithNoTests",
     "assets:fetch": "node scripts/assets.mjs fetch",
     "assets:check": "node scripts/assets.mjs check",
-    "go": "expo start --go"
+    "go": "expo start --go",
+    "eas-build-pre-install": "npm run assets:check"
   },
   "private": true,
   "jest": {

@@ -94,3 +94,13 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Sprawdzone na żywym projekcie (2026-12-22):** logowanie anonimowe, tworzenie gospodarstwa, kod parowania, dołączenie drugiego konta, zły kod, obce konto bez odczytu i zapisu (RLS, `42501`), dostęp do bucketu, upsert z `server_rev`, ponowienie, odrzucenie starszego zapisu i pobieranie. W projekcie zostały konta i gospodarstwa testowe.
 - **Supabase wymaga włączenia obu przełączników:** „Allow new users to sign up” i „Allow anonymous sign-ins”.
 - **`pgcrypto` w Supabase leży w schemacie `extensions`.** Kod parowania losuje się teraz z `gen_random_uuid()`, bez rozszerzenia (migracja `20261222000001`). Serwer testowy odtwarza ten układ.
+
+## Faza 7
+
+- **Live Activity i Dynamic Island zrobione na życzenie użytkownika** (w pliku to v2). Użyty `expo-widgets` 58.0.34 i komponenty `@expo/ui/swift-ui`. Odliczanie robi sam system (`Text timerInterval`), więc apka nie musi działać w tle. Licznik pokazuje czas do „Czas na serię”, a podpis podaje „Możesz zaczynać od HH:MM”. Aktywność startuje i aktualizuje się razem z powiadomieniami, a kończy przy starcie serii i przy końcu treningu. Kolor tekstu zależy od jasnego lub ciemnego trybu ekranu blokady.
+- **W Expo Go nie ma modułu `ExpoWidgets`.** Komponent ładuje się tylko wtedy, gdy moduł natywny istnieje (`requireOptionalNativeModule`). W Expo Go Live Activity jest po prostu pominięta.
+- **`NSSupportsLiveActivities` dopisany jawnie w `app.json`.** Dokumentacja nie mówi, czy plugin dodaje go sam.
+- **Docelowy identyfikator apki: `pl.przemekbartek.silownia`**, App Group: `group.pl.przemekbartek.silownia`. Trzeba go ustalić przed pierwszym buildem, bo potem rejestruje się go w Apple.
+- **Prebuild iOS nie działa na Windowsie.** Projekt Xcode i rozszerzenie widgetu powstaną dopiero na serwerze EAS. Live Activity nie została więc jeszcze zbudowana ani sprawdzona na telefonie.
+- **`eas.json`:** profil `preview` (dystrybucja wewnętrzna, ad hoc, numer buildu podbijany zdalnie) i `development` (dev client). Adres i klucz publishable Supabase są wpisane w `eas.json`, bo `.env.local` nie jedzie na serwer EAS, a ten klucz jest z założenia publiczny. Klucz `service_role` nigdzie nie trafia.
+- **Build nie przejdzie bez wszystkich 23 animacji:** `eas-build-pre-install` uruchamia `npm run assets:check` (rozdział 12).

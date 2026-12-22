@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { db, inTransaction } from '@/db/client';
 import * as repo from '@/db/repo';
 import { seedOf } from '@/domain/fun';
+import { syncRestActivity } from '@/live';
 import { syncSafely } from '@/sync/run';
 import { restLine } from '@/domain/rest-lines';
 import { type WorkoutEvent, type WorkoutState, currentItem, needsExtraAnswer, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
@@ -76,9 +77,25 @@ export default function Workout() {
     [w],
   );
 
-  // Locked-phone signals follow the state: rescheduled after every change.
+  // Locked-phone signals follow the state: notifications and the lock screen / Dynamic Island countdown.
   useEffect(() => {
-    if (w && s && s.phase.kind !== 'finished') syncRestNotifications(s, who);
+    if (!w || !s || s.phase.kind === 'finished') return;
+    syncRestNotifications(s, who);
+    const next = s.phase.kind === 'between' ? nextUp(s) : null;
+    const rest = next ? s.rest[next.person] : null;
+    if (!next || !rest || rest.maxEndsAt <= Date.now()) {
+      syncRestActivity(null);
+      return;
+    }
+    const p = who(next.person);
+    const at = (ms: number) => new Date(ms).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+    syncRestActivity({
+      name: p.name,
+      color: p.color,
+      startedAt: rest.startedAt,
+      endsAt: rest.maxEndsAt,
+      canStartLine: rest.minEndsAt && rest.minEndsAt > Date.now() ? `Możesz zaczynać od ${at(rest.minEndsAt)}` : null,
+    });
   }, [w, s, who]);
 
   const apply = useCallback(
@@ -197,6 +214,7 @@ export default function Workout() {
         await repo.finishWorkout(db, w.id, counted);
       });
       await syncRestNotifications(null, who);
+      await syncRestActivity(null);
       syncSafely(); // the finished workout goes to the queue now (chapter 13)
       router.replace({ pathname: '/summary', params: { id: w.id } });
     } finally {
