@@ -47,6 +47,34 @@
     ],
     "experiments": {
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "ExpoWidgetsTarget",
+                  "bundleIdentifier": "pl.przemekbartek.silownia.ExpoWidgetsTarget",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.pl.przemekbartek.silownia"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "4ab0eb69-8f2f-43d5-b8ab-01477bc1cfbc"
+      }
+    },
+    "owner": "bartus1"
   }
 }
