@@ -104,3 +104,9 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Prebuild iOS nie działa na Windowsie.** Projekt Xcode i rozszerzenie widgetu powstaną dopiero na serwerze EAS. Live Activity nie została więc jeszcze zbudowana ani sprawdzona na telefonie.
 - **`eas.json`:** profil `preview` (dystrybucja wewnętrzna, ad hoc, numer buildu podbijany zdalnie) i `development` (dev client). Adres i klucz publishable Supabase są wpisane w `eas.json`, bo `.env.local` nie jedzie na serwer EAS, a ten klucz jest z założenia publiczny. Klucz `service_role` nigdzie nie trafia.
 - **Build nie przejdzie bez wszystkich 23 animacji:** `eas-build-pre-install` uruchamia `npm run assets:check` (rozdział 12).
+
+## TestFlight
+
+- **Dystrybucja przez TestFlight na życzenie użytkownika (2026-12-30)**, zamiast ad hoc z fazy 7. Profil `production` w `eas.json` (dystrybucja `store`, numer buildu podbijany zdalnie). Komenda: `npx eas-cli@latest build --platform ios --profile production --auto-submit`.
+- **Build w chmurze EAS, nie lokalnie:** Expo SDK 58 wymaga Xcode 26.4+, a Apple przyjmuje tylko buildy z Xcode 26+. Na Macu jest Xcode 16.4.
+- **`ITSAppUsesNonExemptEncryption: false`:** apka używa tylko standardowego HTTPS, więc App Store Connect nie pyta o szyfrowanie przy każdym buildzie.
