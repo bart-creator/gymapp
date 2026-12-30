@@ -10,6 +10,7 @@ import { shareCoachExport } from '@/export/share';
 import { getMeta, setMeta } from '@/sync/engine';
 import { localSql } from '@/sync/local';
 import { BackupSection } from '@/ui/settings/backup-section';
+import { SignalSection } from '@/ui/settings/signal-section';
 import { SyncSection } from '@/ui/settings/sync-section';
 import { Button } from '@/ui/button';
 import { shortDate } from '@/ui/format';
@@ -179,6 +180,13 @@ export default function Settings() {
             Kto jest wybrany na ekranie Dziś po otwarciu apki.
           </Txt>
           <DefaultProfile people={people} />
+        </Section>
+
+        <Section title="Sygnał przy zablokowanym ekranie">
+          <Txt variant="caption" color={color.muted}>
+            Tak telefon da znać, że kończy się przerwa. Przy otwartej apce jedna wibracja znaczy „możesz zaczynać”, a trzy „czas na serię”.
+          </Txt>
+          <SignalSection />
         </Section>
 
         <Section title="Kopia zapasowa">

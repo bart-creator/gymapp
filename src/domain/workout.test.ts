@@ -263,8 +263,11 @@ describe('phase 3 helpers', () => {
     expect(pendingSignals(s, 10_000)).toEqual([
       { person: P, at: 120_000, kind: 'canStart' },
       { person: P, at: 180_000, kind: 'go' },
+      { person: P, at: 210_000, kind: 'reminder' },
     ]);
-    expect(pendingSignals(s, 150_000)).toEqual([{ person: P, at: 180_000, kind: 'go' }]);
+    expect(pendingSignals(s, 150_000).map((x) => x.kind)).toEqual(['go', 'reminder']);
+    expect(pendingSignals(s, 190_000).map((x) => x.kind)).toEqual(['reminder']);
+    expect(pendingSignals(s, 210_000)).toEqual([]);
     expect(pendingSignals(reduce(s, { type: 'start' }), 10_000)).toEqual([]);
   });
 });

@@ -110,3 +110,17 @@ Rozstrzygnięcia spraw, których `GYM_APP.md` nie przesądza, i odstępstwa wymu
 - **Dystrybucja przez TestFlight na życzenie użytkownika (2026-12-30)**, zamiast ad hoc z fazy 7. Profil `production` w `eas.json` (dystrybucja `store`, numer buildu podbijany zdalnie). Komenda: `npx eas-cli@latest build --platform ios --profile production --auto-submit`.
 - **Build w chmurze EAS, nie lokalnie:** Expo SDK 58 wymaga Xcode 26.4+, a Apple przyjmuje tylko buildy z Xcode 26+. Na Macu jest Xcode 16.4.
 - **`ITSAppUsesNonExemptEncryption: false`:** apka używa tylko standardowego HTTPS, więc App Store Connect nie pyta o szyfrowanie przy każdym buildzie.
+
+## Ekran blokady, Dynamic Island i wibracje (2026-12-30)
+
+Na życzenie użytkownika. Zastępuje opis Live Activity z fazy 7 oraz sygnały i dźwięk powiadomień z fazy 3.
+
+- **Jedna karta przez cały trening** (`WorkoutActivity`), od końca rozgrzewki do zakończenia. Wcześniej znikała na czas serii. iOS pozwala uruchomić Live Activity tylko przy otwartej apce, więc karta musi żyć cały czas, żeby działała też przy zablokowanym telefonie.
+- **Treść karty liczy `src/domain/live.ts`** (czysta funkcja z testami): osoba, ćwiczenie, seria, ciężar, cel i kiedy może zacząć druga osoba.
+- **Pasek przerwy ma dwa odcinki:** pełny pierwszy to „możesz zaczynać”, oba pełne to „czas na serię”. Zegar i paski przesuwa sam system.
+- **Koniec przerwy bez udziału apki:** `staleDate` = koniec przerwy, a układ przy `isStale` pokazuje „Czas na serię” zamiast 0:00.
+- **Przyciski „Zaczynam” i „Zrobione” na karcie** (iOS 17+). `target` wskazuje konkretny krok treningu, więc spóźnione lub podwójne dotknięcie nic nie robi. Jeśli iOS ubił apkę, przycisk nie zadziała: trzeba ją otworzyć i wrócić do treningu.
+- **Wibracje przy otwartej apce:** pełna wibracja (`Vibration`) zamiast delikatnej haptyki. Jedna = możesz zaczynać, trzy = czas na serię.
+- **Zablokowany telefon:** iOS nie pozwala apce ustawić wzoru wibracji. Powiadomienie wibruje tylko wtedy, gdy ma dźwięk, więc domyślnie gra cichy `silent.wav`. W Ustawieniach apki można wybrać zwykły dźwięk i wypróbować sygnał. Trzeba to sprawdzić na iPhonie (rozdział 6.4).
+- **Przypomnienie 30 s po „Czas na serię”**, jedno, gdy nikt nie zaczął.
+- **Powiadomienia „time sensitive”**, żeby przechodziły przez tryb skupienia. Wymagają uprawnienia w `app.json`, więc pierwszy build po tej zmianie musi odświeżyć profil u Apple (logowanie w terminalu).

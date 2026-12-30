@@ -13,6 +13,9 @@
     "ios": {
       "bundleIdentifier": "pl.przemekbartek.silownia",
       "supportsTablet": false,
+      "entitlements": {
+        "com.apple.developer.usernotifications.time-sensitive": true
+      },
       "infoPlist": {
         "NSSupportsLiveActivities": true,
         "ITSAppUsesNonExemptEncryption": false
@@ -39,6 +42,14 @@
         }
       ],
       "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/silent.wav"
+          ]
+        }
+      ],
       [
         "expo-widgets",
         {

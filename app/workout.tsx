@@ -1,6 +1,6 @@
 import { useKeepAwake } from 'expo-keep-awake';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import * as Haptics from 'expo-haptics';
 import { ActionSheetIOS, Alert } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -9,7 +9,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { db, inTransaction } from '@/db/client';
 import * as repo from '@/db/repo';
 import { seedOf } from '@/domain/fun';
-import { syncRestActivity } from '@/live';
+import { liveAction, liveCard, liveSet } from '@/domain/live';
+import { onLiveAction, syncLiveCard } from '@/live';
 import { syncSafely } from '@/sync/run';
 import { restLine } from '@/domain/rest-lines';
 import { type WorkoutEvent, type WorkoutState, currentItem, needsExtraAnswer, nextUp, personComplete, reduce, setInfo } from '@/domain/workout';
@@ -79,26 +80,34 @@ export default function Workout() {
     [w],
   );
 
-  // Locked-phone signals follow the state: notifications and the lock screen / Dynamic Island countdown.
+  // Locked-phone signals follow the state: notifications, and the card on the lock screen and in the Dynamic Island.
+  // `lastSet` matters too: a weight corrected during the rest is the weight of the next set.
   useEffect(() => {
-    if (!w || !s || s.phase.kind === 'finished') return;
-    syncRestNotifications(s, who);
-    const next = s.phase.kind === 'between' ? nextUp(s) : null;
-    const rest = next ? s.rest[next.person] : null;
-    if (!next || !rest || rest.maxEndsAt <= Date.now()) {
-      syncRestActivity(null);
-      return;
-    }
-    const p = who(next.person);
-    const at = (ms: number) => new Date(ms).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
-    syncRestActivity({
-      name: p.name,
-      color: p.color,
-      startedAt: rest.startedAt,
-      endsAt: rest.maxEndsAt,
-      canStartLine: rest.minEndsAt && rest.minEndsAt > Date.now() ? `Możesz zaczynać od ${at(rest.minEndsAt)}` : null,
-    });
-  }, [w, s, who]);
+    if (!w || !s || s.phase.kind === 'finished' || s.phase.kind === 'warmup') return;
+    let old = false;
+    (async () => {
+      const up = liveSet(s);
+      const view = up ? w.view[up.itemId] : null;
+      const loadG =
+        up && view
+          ? (await repo.prefillSet(db, { workoutId: w.id, exerciseId: view.item.exerciseId, personId: up.person, ...setInfo(s, up.itemId, up.person) })).loadG
+          : null;
+      if (old) return;
+      const card = liveCard(s, Date.now(), {
+        person: who,
+        item: (id) => {
+          const { item, exercise } = w.view[id];
+          return { ...item, exercise: exercise.name, loadType: exercise.loadType, measure: exercise.measure };
+        },
+        loadG,
+      });
+      syncRestNotifications(s, who, card ? `${card.exercise}. ${card.detail}` : '');
+      syncLiveCard(card);
+    })().catch(() => {}); // never in the way of the workout itself
+    return () => {
+      old = true;
+    };
+  }, [w, s, who, lastSet?.loadG]);
 
   const apply = useCallback(
     async (e: WorkoutEvent) => {
@@ -114,6 +123,8 @@ export default function Workout() {
   const phase = s?.phase;
   const setKey = phase?.kind === 'set' ? `${phase.itemId}/${phase.person}/${s!.sets[phase.itemId][phase.person].done}` : null;
 
+  const current = prefill && prefill.key === setKey ? prefill : null;
+
   // Pre-fill the coming set's weight and reps as soon as it starts.
   useEffect(() => {
     if (!w || !s || phase?.kind !== 'set' || !setKey) return;
@@ -123,6 +134,15 @@ export default function Workout() {
       .then((v) => setPrefill({ key: setKey, ...v }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setKey]);
+
+  // "Zaczynam" and "Zrobione" tapped on the lock screen. A tap meant for an earlier step does nothing.
+  const liveTap = useEffectEvent((action: string) => {
+    const st = latest.current;
+    if (!st || action !== liveAction(st)) return;
+    if (st.phase.kind === 'set') done();
+    else if (st.phase.kind === 'between') apply({ type: 'start' });
+  });
+  useEffect(() => onLiveAction((action) => liveTap(action)), []);
 
   // A resumed workout can already be finished: wrap it up once, outside render.
   useEffect(() => {
@@ -139,21 +159,22 @@ export default function Workout() {
     );
   }
   if (!w || !s || !phase) return null;
-  const current = prefill && prefill.key === setKey ? prefill : null;
   const person = (id: string) => w.people.find((p) => p.id === id)!;
 
   /** "Zrobione": the set and the new state are written together, so a killed app never repeats or loses a set. */
-  const done = async () => {
-    const st = latest.current!;
-    if (st.phase.kind !== 'set' || busy.current) return;
+  async function done() {
+    const st = latest.current;
+    if (!w || st?.phase.kind !== 'set' || busy.current) return;
     busy.current = true;
     try {
       const { itemId, person: personId } = st.phase;
       const info = setInfo(st, itemId, personId);
       const ex = w.view[itemId].exercise;
+      // Tapped on the lock screen, the pre-fill may not have loaded yet.
+      const pre = current ?? (await repo.prefillSet(db, { workoutId: w.id, exerciseId: ex.id, personId, ...info }));
       const values = {
-        loadG: ex.loadType === 'band' ? null : (current?.loadG ?? null),
-        reps: ex.measure === 'reps' ? (current?.reps ?? null) : null,
+        loadG: ex.loadType === 'band' ? null : pre.loadG,
+        reps: ex.measure === 'reps' ? pre.reps : null,
         seconds: null,
       };
       const next = reduce(st, { type: 'done', now: Date.now() });
@@ -165,13 +186,13 @@ export default function Workout() {
       latest.current = next;
       setS(next);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      const logged = { id, workoutItemId: itemId, personId, ...info, ...values, difficulty: null, ghost: current?.ghost ?? null };
+      const logged = { id, workoutItemId: itemId, personId, ...info, ...values, difficulty: null, ghost: pre.ghost };
       setLastSet(logged);
       checkRecord(logged);
     } finally {
       busy.current = false;
     }
-  };
+  }
 
   const editSet = async (patch: Partial<LoggedSet>) => {
     if (!lastSet) return;
@@ -217,7 +238,7 @@ export default function Workout() {
         await repo.finishWorkout(db, w.id, counted);
       });
       await syncRestNotifications(null, who);
-      await syncRestActivity(null);
+      await syncLiveCard(null);
       syncSafely(); // the finished workout goes to the queue now (chapter 13)
       router.replace({ pathname: '/summary', params: { id: w.id } });
     } finally {

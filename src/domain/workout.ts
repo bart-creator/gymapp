@@ -197,17 +197,23 @@ export function personComplete(s: WorkoutState, person: string): boolean {
   return s.items.every((i) => s.skipped.includes(i.id) || s.sets[i.id][person].done >= i.warmupSets + i.minSets);
 }
 
+/** How long after "Czas na serię" a locked phone reminds once more. */
+export const REMINDER_MS = 30_000;
+
+export type Signal = { person: string; at: number; kind: 'canStart' | 'go' | 'reminder' };
+
 /**
  * Rest signals to schedule for a locked phone: only for whoever goes next, and only while nobody
  * is mid-set (a signal during the other person's set would be noise). Thresholds already passed are left out.
  */
-export function pendingSignals(s: WorkoutState, now: number): { person: string; at: number; kind: 'canStart' | 'go' }[] {
+export function pendingSignals(s: WorkoutState, now: number): Signal[] {
   if (s.phase.kind !== 'between') return [];
   const next = nextUp(s);
   const rest = next ? s.rest[next.person] : null;
   if (!next || !rest) return [];
-  const out: { person: string; at: number; kind: 'canStart' | 'go' }[] = [];
+  const out: Signal[] = [];
   if (rest.minEndsAt !== null && rest.minEndsAt > now) out.push({ person: next.person, at: rest.minEndsAt, kind: 'canStart' });
   if (rest.maxEndsAt > now) out.push({ person: next.person, at: rest.maxEndsAt, kind: 'go' });
+  if (rest.maxEndsAt + REMINDER_MS > now) out.push({ person: next.person, at: rest.maxEndsAt + REMINDER_MS, kind: 'reminder' });
   return out;
 }
